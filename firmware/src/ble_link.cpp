@@ -96,6 +96,7 @@ uint32_t BleLink::takeEvents() {
 CharmConfig BleLink::getConfig() { portENTER_CRITICAL(&g_mux); CharmConfig c = cfg_; portEXIT_CRITICAL(&g_mux); return c; }
 PlaybackMsg BleLink::getPlayback() { portENTER_CRITICAL(&g_mux); PlaybackMsg p = play_; portEXIT_CRITICAL(&g_mux); return p; }
 void BleLink::getPose(uint8_t& id, uint8_t& hold) { portENTER_CRITICAL(&g_mux); id = poseId_; hold = poseHold_; portEXIT_CRITICAL(&g_mux); }
+uint8_t BleLink::getFx() { portENTER_CRITICAL(&g_mux); uint8_t f = fxId_; portEXIT_CRITICAL(&g_mux); return f; }
 
 void BleLink::publishConfig(const CharmConfig& c) {
   if (chCfg) chCfg->setValue((const uint8_t*)&c, sizeof(c));
@@ -151,6 +152,13 @@ void BleLink::onControlWrite(const uint8_t* d, size_t n) {
       }
       break;
     case OP_WAKE: raise(EV_WAKE); break;
+    case OP_FX:
+      if (n >= 2) {
+        portENTER_CRITICAL(&g_mux);
+        fxId_ = d[1]; events_ |= EV_FX;
+        portEXIT_CRITICAL(&g_mux);
+      }
+      break;
     case OP_COVER_BEGIN: if (!coverPending_) { coverCount_ = 0; coverOverflow_ = false; coverRx_ = true; } break;
     case OP_RING_BEGIN:  if (!ringPending_)  { ringCount_ = 0;  ringOverflow_ = false;  ringRx_ = true; } break;
     case OP_COVER_COMMIT:
@@ -166,6 +174,7 @@ void BleLink::onControlWrite(const uint8_t* d, size_t n) {
       }
       break;
     case OP_RESET: raise(EV_RESET); break;
+    case OP_REROLL: raise(EV_REROLL); break;
     case OP_CLEAR_COVER: raise(EV_CLEAR_COVER); break;
   }
 }

@@ -17,14 +17,14 @@ export const RING_STRIDE = RING_W / 8;
 export const RING_BYTES = RING_STRIDE * RING_H;
 
 export const OP = {
-  PLAYBACK: 0x01, POSE: 0x02, WAKE: 0x03,
+  PLAYBACK: 0x01, POSE: 0x02, WAKE: 0x03, FX: 0x04,
   COVER_BEGIN: 0x10, COVER_COMMIT: 0x11, RING_BEGIN: 0x12, RING_COMMIT: 0x13,
-  RESET: 0x20, CLEAR_COVER: 0x30,
+  RESET: 0x20, REROLL: 0x21, CLEAR_COVER: 0x30,
 };
 export const ST = { COVER_OK: 0x01, RING_OK: 0x02, COVER_BAD: 0x81, RING_BAD: 0x82, MODE: 0x10 };
 export const PKT = { COVER: 1, RING: 2 };
 
-export const SHAPES = ['round', 'slit', 'dot', 'solid'];
+export const SHAPES = ['dot', 'circle', 'cat', 'acorn'];
 export const EXPR_AUTO = 255;
 
 export function fletcher16(bytes) {
@@ -36,7 +36,7 @@ export function fletcher16(bytes) {
 const clamp8 = (v) => Math.max(0, Math.min(255, Math.round(v)));
 
 export function defaultConfig() {
-  return { shape: 0, body: [255, 176, 0], pupL: [60, 30, 0], pupR: [60, 30, 0], expr: EXPR_AUTO, energy: 1, spin: 60 };
+  return { shape: 1, body: [0xf9, 0x9f, 0x05], pupL: [0x6e, 0x61, 0x23], pupR: [0x6e, 0x61, 0x23], expr: EXPR_AUTO, energy: 1, spin: 60 };
 }
 
 export function encodeConfig(c) {
@@ -57,6 +57,7 @@ export function decodeConfig(u) {
 
 export const ctlPlayback = (playing, [r, g, b]) => Uint8Array.of(OP.PLAYBACK, playing ? 1 : 0, clamp8(r), clamp8(g), clamp8(b));
 export const ctlPose = (id, holdSec) => Uint8Array.of(OP.POSE, id & 255, Math.min(255, holdSec | 0));
+export const ctlFx = (id) => Uint8Array.of(OP.FX, id & 255);
 export const ctlSimple = (op) => Uint8Array.of(op);
 export function ctlCommit(op, len, sum) {
   return Uint8Array.of(op, len & 255, (len >> 8) & 255, sum & 255, (sum >> 8) & 255);

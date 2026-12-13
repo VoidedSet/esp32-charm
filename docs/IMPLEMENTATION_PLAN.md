@@ -68,11 +68,9 @@ Rules that avoid fragmentation and WDT resets:
 
 ## 4. Idle Pet renderer
 
-Scan-line ellipse renderer writing spans straight into the framebuffer: body ellipse, pupil
-ellipse (round / slit / dot / solid), slanted top lid (angry/sad), flat bottom lid, curved
-"cheek" lid (smile), blink, saccades, breathing, expression table (13 poses), weighted
-random expression scheduler, optional sleep after inactivity (energy setting), event
-reactions (connect, disconnect, music start).
+Replicated from `nadellasripad11/starboy-diy` with external sensor code (MPU6050, MAX4466, DS18B20, backlight PWM) stripped:
+- 100 weighted colorways × 4 pupil shapes (`dot`, `circle`, `cat`, `acorn`) with seed-based weighted rolling on first boot or `OP_REROLL`.
+- Rotated oval scan-line renderer (`ellSpan`), pivot-squash blinking, brow slant cuts, parabolic smile cheek cut, 50 parametric expressions, weighted idle micro-expression cycling, saccades, doze/sleep/REM-dream progression, and all 20 rare special effects (`rainbow`, `hearts`, `stars`, `glitch`, `matrix`, `spiral`, `loading`, `error`, `derp`, `smug`, `cry`, `laugh`, `shocked`, `dead`, `galaxy`, `heartbeat`, `fire`, `hypno`, `starfield`, `rgb glitch`).
 
 ## 5. BLE protocol (see `docs/PROTOCOL.md`)
 

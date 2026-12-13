@@ -64,6 +64,7 @@ static BleLink link;
 static Preferences prefs;
 
 static CharmConfig cfg;
+static uint32_t eyeSeed = 0;
 static uint8_t* coverActive = nullptr;
 static uint8_t* ringActive = nullptr;
 static bool haveCover = false;
@@ -83,10 +84,19 @@ static const uint32_t FRAME_MS_ASLEEP = 100;
 static void loadConfig() {
   cfg = defaultConfig();
   prefs.begin("charm", false);
+  eyeSeed = prefs.getUInt("seed", 0);
+  if (eyeSeed == 0) {
+    eyeSeed = (uint32_t)esp_random();
+    if (eyeSeed == 0) eyeSeed = 0xDEADBEEFu;
+    prefs.putUInt("seed", eyeSeed);
+  }
   CharmConfig tmp;
   if (prefs.getBytesLength("cfg") == sizeof(tmp)) {
     prefs.getBytes("cfg", &tmp, sizeof(tmp));
     if (tmp.version == 1) cfg = tmp;
+  } else {
+    rollDesign(eyeSeed, cfg);
+    prefs.putBytes("cfg", &cfg, sizeof(cfg));
   }
 }
 
@@ -148,9 +158,9 @@ void setup() {
   if (!link.begin(cfg)) { Serial.println("ble init failed"); for (;;) delay(1000); }
   logHeap("post-ble");
 
-  eyes.begin(&fb, cfg, millis());
+  eyes.begin(&fb, cfg, millis(), eyeSeed);
   applyConfig();
-  Serial.printf("charm ready, fb %s\n", fb.swapped ? "swapped" : "native");
+  Serial.printf("charm ready, seed 0x%08X, fb %s\n", eyeSeed, fb.swapped ? "swapped" : "native");
 }
 
 static bool wantVinyl(uint32_t now) {
@@ -171,6 +181,19 @@ static void handleEvents(uint32_t now) {
   }
   if (ev & EV_RESET) {
     cfg = defaultConfig(); applyConfig(); cfgDirtyAt = now ? now : 1;
+  }
+  if (ev & EV_REROLL) {
+    eyeSeed = (uint32_t)esp_random();
+    if (eyeSeed == 0) eyeSeed = 0xDEADBEEFu;
+    prefs.putUInt("seed", eyeSeed);
+    rollDesign(eyeSeed, cfg);
+    eyes.setSeed(eyeSeed);
+    applyConfig();
+    cfgDirtyAt = now ? now : 1;
+    eyes.react(R_WAKE);
+  }
+  if (ev & EV_FX) {
+    eyes.triggerRare(link.getFx());
   }
   if (ev & EV_PLAYBACK) {
     PlaybackMsg p = link.getPlayback();

@@ -249,37 +249,55 @@ body {
   margin: 12px 0 6px;
 }
 
+.cw-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.cw-bar input[type="text"] {
+  max-width: 190px;
+  padding: 5px 9px;
+  font-size: 0.8rem;
+}
+
 .swatches {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(105px, 1fr));
   gap: 6px;
+  max-height: 156px;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 
 .swatch {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 6px 8px;
-  border-radius: 10px;
+  gap: 6px;
+  padding: 5px 7px;
+  border-radius: 9px;
   border: 1px solid var(--border);
   background: #171c29;
   color: var(--text);
-  font-size: 0.78rem;
+  font-size: 0.75rem;
   cursor: pointer;
+  text-transform: capitalize;
 }
-.swatch.active { border-color: var(--accent); }
+.swatch.active { border-color: var(--accent); background: rgba(255, 176, 0, 0.12); }
 .swatch-dot {
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
+  width: 18px;
+  height: 14px;
+  border-radius: 999px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 2px;
   flex-shrink: 0;
 }
 .swatch-pup {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
 }
 
@@ -350,22 +368,46 @@ body {
 
 .expr-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
-  gap: 6px;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 5px;
+  max-height: 168px;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 .expr-btn {
-  padding: 7px 8px;
+  padding: 6px 7px;
   border-radius: 8px;
   border: 1px solid var(--border);
   background: #171c29;
   color: var(--text);
-  font-size: 0.8rem;
+  font-size: 0.76rem;
   cursor: pointer;
   text-transform: capitalize;
 }
 .expr-btn.active {
   border-color: var(--accent);
   background: rgba(255, 176, 0, 0.14);
+}
+
+.fx-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(86px, 1fr));
+  gap: 5px;
+}
+.fx-btn {
+  padding: 5px 7px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: #151b2b;
+  color: #b7c3de;
+  font-size: 0.74rem;
+  cursor: pointer;
+  text-transform: capitalize;
+}
+.fx-btn.active {
+  border-color: #6ce5ff;
+  color: #fff;
+  background: rgba(108, 229, 255, 0.16);
 }
 
 .sliders {

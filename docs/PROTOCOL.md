@@ -21,11 +21,11 @@ Device name: `Charm`. Advertises the service UUID below (Web Bluetooth filters o
 | idx | field |
 |---|---|
 | 0 | version (=1) |
-| 1 | shape: 0 round, 1 slit, 2 dot, 3 solid |
+| 1 | shape: 0 dot, 1 circle, 2 cat, 3 acorn |
 | 2-4 | eye body RGB |
 | 5-7 | left pupil RGB |
 | 8-10 | right pupil RGB |
-| 11 | expression: 0..12 locked, 255 auto |
+| 11 | expression: 0..49 locked, 255 auto |
 | 12 | energy: 0 calm, 1 normal, 2 lively |
 | 13 | vinyl spin, deg/s = value × 2 |
 | 14-15 | reserved (0) |
@@ -36,11 +36,13 @@ Device name: `Charm`. Advertises the service UUID below (Web Bluetooth filters o
 | 0x01 | state(0/1), r, g, b | PLAYBACK. Also heartbeat: resend every ≤10 s while playing (device reverts to Idle after 45 s of silence) |
 | 0x02 | expr, holdSec | POSE: show expression temporarily |
 | 0x03 | – | WAKE / poke |
+| 0x04 | rareIdx (0..19) | FX: trigger one of the 20 rare animations |
 | 0x10 | – | COVER_BEGIN (reset receive counter) |
 | 0x11 | len u16, fletcher16 u16 | COVER_COMMIT |
 | 0x12 | – | RING_BEGIN |
 | 0x13 | len u16, fletcher16 u16 | RING_COMMIT |
 | 0x20 | – | RESET config to defaults |
+| 0x21 | – | REROLL weighted seed colorway + shape |
 | 0x30 | – | CLEAR_COVER (placeholder label, no art) |
 
 ## DATA packet (write without response)

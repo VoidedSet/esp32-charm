@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   COVER_BYTES, RING_BYTES, OP, PKT,
   fletcher16, defaultConfig, encodeConfig, decodeConfig,
-  ctlPlayback, ctlPose, ctlCommit, dataPacket, packets,
+  ctlPlayback, ctlPose, ctlFx, ctlCommit, dataPacket, packets,
 } from '../protocol.js';
 
 test('fletcher16 matches known vectors and full-size buffers', () => {
@@ -53,7 +53,8 @@ test('config encode/decode round-trips and clamps out-of-range values', () => {
 
 test('control and data packets encode little-endian fields and chunk boundaries', () => {
   assert.deepEqual([...ctlPlayback(true, [255, 10, 20])], [OP.PLAYBACK, 1, 255, 10, 20]);
-  assert.deepEqual([...ctlPose(12, 3)], [OP.POSE, 12, 3]);
+  assert.deepEqual([...ctlPose(45, 3)], [OP.POSE, 45, 3]);
+  assert.deepEqual([...ctlFx(15)], [OP.FX, 15]);
   assert.deepEqual([...ctlCommit(OP.COVER_COMMIT, COVER_BYTES, 0xabcd)], [
     OP.COVER_COMMIT,
     COVER_BYTES & 0xff,

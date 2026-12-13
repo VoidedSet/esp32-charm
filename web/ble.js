@@ -1,7 +1,7 @@
 import {
   UUID, OP, ST, PKT,
   fletcher16, encodeConfig, decodeConfig,
-  ctlPlayback, ctlPose, ctlSimple, ctlCommit, packets,
+  ctlPlayback, ctlPose, ctlFx, ctlSimple, ctlCommit, packets,
 } from './protocol.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -140,12 +140,20 @@ export class CharmBle {
     return this.writeControl(ctlPose(id, holdSec));
   }
 
+  async sendFx(id) {
+    return this.writeControl(ctlFx(id));
+  }
+
   async wake() {
     return this.writeControl(ctlSimple(OP.WAKE));
   }
 
   async resetConfig() {
     return this.writeControl(ctlSimple(OP.RESET));
+  }
+
+  async reroll() {
+    return this.writeControl(ctlSimple(OP.REROLL));
   }
 
   async clearCover() {

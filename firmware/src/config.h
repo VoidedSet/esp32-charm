@@ -34,11 +34,11 @@ constexpr int RING_BYTES  = RING_STRIDE * RING_H;
 // ---- Persisted / BLE-visible configuration (16 bytes on the wire) -----
 struct CharmConfig {
   uint8_t version;      // 0
-  uint8_t shape;        // 1  0 round,1 slit,2 dot,3 solid
+  uint8_t shape;        // 1  0 dot, 1 circle, 2 cat, 3 acorn
   uint8_t body[3];      // 2-4
   uint8_t pupL[3];      // 5-7
   uint8_t pupR[3];      // 8-10
-  uint8_t expr;         // 11 0..12 locked, 255 auto
+  uint8_t expr;         // 11 0..49 locked, 255 auto
   uint8_t energy;       // 12 0 calm,1 normal,2 lively
   uint8_t spin;         // 13 deg/s = spin*2
   uint8_t reserved[2];  // 14-15
@@ -47,20 +47,20 @@ static_assert(sizeof(CharmConfig) == 16, "CharmConfig must be 16 bytes");
 
 inline CharmConfig defaultConfig() {
   CharmConfig c = {};
-  c.version = 1; c.shape = 0;
-  c.body[0] = 255; c.body[1] = 176; c.body[2] = 0;     // amber
-  c.pupL[0] = 60;  c.pupL[1] = 30;  c.pupL[2] = 0;
-  c.pupR[0] = 60;  c.pupR[1] = 30;  c.pupR[2] = 0;
+  c.version = 1; c.shape = 1;                           // circle
+  c.body[0] = 0xF9; c.body[1] = 0x9F; c.body[2] = 0x05; // tangerine
+  c.pupL[0] = 0x6E; c.pupL[1] = 0x61; c.pupL[2] = 0x23;
+  c.pupR[0] = 0x6E; c.pupR[1] = 0x61; c.pupR[2] = 0x23;
   c.expr = 255; c.energy = 1; c.spin = 60;              // 120 deg/s
   return c;
 }
 
 // ---- Shared protocol constants ----------------------------------------
 enum : uint8_t {
-  OP_PLAYBACK = 0x01, OP_POSE = 0x02, OP_WAKE = 0x03,
+  OP_PLAYBACK = 0x01, OP_POSE = 0x02, OP_WAKE = 0x03, OP_FX = 0x04,
   OP_COVER_BEGIN = 0x10, OP_COVER_COMMIT = 0x11,
   OP_RING_BEGIN = 0x12,  OP_RING_COMMIT = 0x13,
-  OP_RESET = 0x20, OP_CLEAR_COVER = 0x30,
+  OP_RESET = 0x20, OP_REROLL = 0x21, OP_CLEAR_COVER = 0x30,
 };
 enum : uint8_t {
   ST_COVER_OK = 0x01, ST_RING_OK = 0x02, ST_COVER_BAD = 0x81, ST_RING_BAD = 0x82,

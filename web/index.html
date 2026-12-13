@@ -50,11 +50,16 @@
       <!-- Idle Pet Customizer -->
       <section class="card">
         <div class="card-head">
-          <h2>Idle Pet Eyes</h2>
-          <span class="hint">Auto-saved to Charm NVS</span>
+          <h2>Idle Pet Eyes (100 Colorways × 4 Shapes)</h2>
+          <div class="btn-row">
+            <button class="btn ghost small" id="btnReroll">Roll Random Seed</button>
+          </div>
         </div>
 
-        <label class="field-label">Colorways</label>
+        <div class="cw-bar">
+          <label class="field-label">Colorways <span id="cwInfo">tangerine · circle</span></label>
+          <input type="text" id="txtCwSearch" placeholder="Filter 100 colorways...">
+        </div>
         <div class="swatches" id="colorwayGrid"></div>
 
         <div class="color-pickers">
@@ -80,13 +85,16 @@
         <div class="segmented" id="shapeSeg"></div>
 
         <div class="expr-head">
-          <label class="field-label">Expression</label>
+          <label class="field-label">Expressions (50)</label>
           <label class="check">
             <input type="checkbox" id="chkLockExpr">
             <span>Lock selected</span>
           </label>
         </div>
         <div class="expr-grid" id="exprGrid"></div>
+
+        <label class="field-label">Rare Special FX (20)</label>
+        <div class="fx-grid" id="fxGrid"></div>
 
         <div class="sliders">
           <div>

@@ -7,7 +7,7 @@ struct PlaybackMsg { bool playing; uint8_t r, g, b; uint32_t atMs; };
 enum : uint32_t {
   EV_CONNECT = 1 << 0, EV_DISCONNECT = 1 << 1, EV_CONFIG = 1 << 2, EV_PLAYBACK = 1 << 3,
   EV_POSE = 1 << 4, EV_WAKE = 1 << 5, EV_COVER = 1 << 6, EV_RING = 1 << 7,
-  EV_CLEAR_COVER = 1 << 8, EV_RESET = 1 << 9,
+  EV_CLEAR_COVER = 1 << 8, EV_RESET = 1 << 9, EV_FX = 1 << 10, EV_REROLL = 1 << 11,
 };
 
 // BLE peripheral. Callbacks run in the NimBLE host task: they only copy bytes into
@@ -22,6 +22,7 @@ class BleLink {
   CharmConfig getConfig();
   PlaybackMsg getPlayback();
   void getPose(uint8_t& id, uint8_t& holdSec);
+  uint8_t getFx();
 
   // Verify the staged cover/ring, swap it with `active`; returns true on success.
   // swapWords: byte-swap each 16-bit word in the staged cover before activating.
@@ -48,7 +49,7 @@ class BleLink {
   volatile uint32_t events_ = 0;
   CharmConfig cfg_ = {};
   PlaybackMsg play_ = {false, 255, 176, 0, 0};
-  uint8_t poseId_ = 0, poseHold_ = 0;
+  uint8_t poseId_ = 0, poseHold_ = 0, fxId_ = 0;
   // staging state
   volatile bool coverRx_ = false, ringRx_ = false;         // between BEGIN and COMMIT
   volatile bool coverPending_ = false, ringPending_ = false;

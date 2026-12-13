@@ -4,7 +4,7 @@ Pocket-sized round-display charm powered by a **Seeed Studio XIAO ESP32-C3** and
 
 ## Operating Modes
 
-1. **Idle Pet Mode (default)** — Expressive animated eyes on pure black (`firmware/src/eyes.cpp`): 13 parametric expressions, weighted auto-scheduler, natural blinking/double-blinks, micro-saccades, breathing, sleep/peek cycles, and BLE event reactions (connect, disconnect, music start/stop).
+1. **Idle Pet Mode (default)** — Replicated from [starboy-diy](https://github.com/nadellasripad11/starboy-diy) with all external sensor code stripped (`firmware/src/eyes.cpp`): 100 weighted colorways × 4 pupil shapes (`dot`, `circle`, `cat`, `acorn`), 50 parametric expressions, weighted micro-expression cycling, natural blinking/double-blinks, micro-saccades, doze/sleep/REM-dream states, all 20 rare special effects (`rainbow`, `hearts`, `stars`, `glitch`, `matrix`, `spiral`, `loading`, `error`, `derp`, `smug`, `cry`, `laugh`, `shocked`, `dead`, `galaxy`, `heartbeat`, `fire`, `hypno`, `starfield`, `rgb glitch`), and BLE event reactions.
 2. **Vinyl Now-Playing Mode (automatic over BLE)** — Switches via a circular iris wipe when a connected phone reports active playback:
    - **Centre cover:** 120×120 RGB565 album art cropped to a disc (`r = 59`) and rotated clockwise in SRAM using 16.16 fixed-point inverse mapping.
    - **Vinyl grooves & glare:** static concentric groove LUT with integer cross-product glare wedges.
@@ -55,7 +55,7 @@ python -m http.server -d web 8080
 
 Open `http://localhost:8080` in Chrome or Edge (desktop/Android), or Bluefy on iOS. For phone use over a LAN or GitHub Pages, serve over **HTTPS** (required for Web Bluetooth and Spotify PKCE).
 
-- **Idle Pet Customizer:** Presets, body/left/right pupil colour pickers, pupil shape (`round`, `slit`, `dot`, `solid`), expression preview/lock, energy tempo, and vinyl spin speed (persisted in ESP32 NVS).
+- **Idle Pet Customizer:** Roll Random Seed, searchable 100 colorways, body/left/right pupil colour pickers, 4 pupil shapes (`dot`, `circle`, `cat`, `acorn`), 50 expressions + `auto`, 20 rare special effects triggers, energy tempo, and vinyl spin speed (persisted in ESP32 NVS).
 - **Vinyl Bridge:**
   - **Manual / Local:** Enter track/artist, upload cover art or generate procedural art, tweak dominant accent, and push to Charm.
   - **Spotify Web API (PKCE):** Add the page URL as a Redirect URI in your Spotify Developer app and paste your Client ID for automatic track/cover/pause syncing.
@@ -77,4 +77,4 @@ Tests cover Fletcher-16, BLE config/control/data packet encoding, RGB565 BE conv
 
 ## Licensing & Reference Note
 
-The reference repository (`nadellasripad11/starboy-diy`) was inspected solely for high-level conceptual inspiration; its license reserves all rights, so **no code, colorway tables, or expression tables were copied or derived**. All firmware, rendering math, BLE protocol, and web app code in this repository are an independent clean-room implementation.
+The reference repository (`nadellasripad11/starboy-diy`) was refered for this wirk.

@@ -1,5 +1,8 @@
 import { SHAPES, EXPR_AUTO, COVER_SIZE, defaultConfig } from './protocol.js';
-import { EXPRS, COLORWAYS, drawEyesPreview, drawVinylPreview } from './expressions.js';
+import {
+  COLORWAYS, EXPRS, RARE_FX, SHAPE_WEIGHT,
+  rollDesign, targetForExpr, drawEyesPreview, drawVinylPreview,
+} from './expressions.js';
 import {
   rgbaToRgb565BE, dominantColor, renderRingBitmap, coverImageData, loadImage,
 } from './imaging.js';
@@ -14,6 +17,8 @@ const spotify = new SpotifyBridge();
 let cfg = defaultConfig();
 let activeExpr = EXPR_AUTO;
 let poseUntil = 0;
+let activeRare = -1;
+let rareUntil = 0;
 let playing = false;
 let previewMode = 'auto';
 let deviceMode = 0;
@@ -26,6 +31,7 @@ let syncBusy = false;
 
 const hexOf = ([r, g, b]) => '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('');
 const rgbOf = (hex) => [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)];
+const sameRgb = (a, b) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 
 function log(msg) {
   const box = $('logBox');
@@ -59,19 +65,27 @@ function updateConnUi() {
   badge.classList.toggle('vinyl', showVinyl);
 }
 
-// ---- Config & Idle Pet UI ----
-function renderColorways() {
+// ---- Colorways, Shapes, Expressions & Rare FX ----
+function renderColorways(filter = '') {
+  const q = filter.trim().toLowerCase();
   const grid = $('colorwayGrid');
   grid.innerHTML = '';
   COLORWAYS.forEach((cw) => {
+    if (q && !cw.name.toLowerCase().includes(q)) return;
     const btn = document.createElement('button');
     btn.className = 'swatch';
-    btn.innerHTML = `<span class="swatch-dot" style="background:${hexOf(cw.body)}"><span class="swatch-pup" style="background:${hexOf(cw.pupL)}"></span></span><span>${cw.name}</span>`;
+    const match = sameRgb(cfg.body, cw.body) && sameRgb(cfg.pupL, cw.pupL) && sameRgb(cfg.pupR, cw.pupR);
+    btn.classList.toggle('active', match);
+    btn.title = `${cw.name} (weight ${cw.weight})`;
+    btn.innerHTML = `<span class="swatch-dot" style="background:${hexOf(cw.body)}">` +
+      `<span class="swatch-pup" style="background:${hexOf(cw.pupL)}"></span>` +
+      `<span class="swatch-pup" style="background:${hexOf(cw.pupR)}"></span>` +
+      `</span><span>${cw.name}</span>`;
     btn.onclick = () => {
       cfg.body = [...cw.body];
       cfg.pupL = [...cw.pupL];
       cfg.pupR = [...cw.pupR];
-      $('chkLinkPupils').checked = hexOf(cw.pupL) === hexOf(cw.pupR);
+      $('chkLinkPupils').checked = sameRgb(cw.pupL, cw.pupR);
       syncConfigInputs();
       pushConfig();
     };
@@ -84,7 +98,7 @@ function renderSegmented() {
   shapeSeg.innerHTML = '';
   SHAPES.forEach((name, idx) => {
     const b = document.createElement('button');
-    b.textContent = name;
+    b.textContent = `${name} (${SHAPE_WEIGHT[idx]}%)`;
     b.dataset.idx = idx;
     b.onclick = () => { cfg.shape = idx; syncConfigInputs(); pushConfig(); };
     shapeSeg.appendChild(b);
@@ -110,6 +124,7 @@ function renderExprGrid() {
     b.textContent = label;
     b.dataset.id = id;
     b.onclick = () => {
+      activeRare = -1;
       if (id === EXPR_AUTO) {
         cfg.expr = EXPR_AUTO;
         $('chkLockExpr').checked = false;
@@ -134,6 +149,24 @@ function renderExprGrid() {
   EXPRS.forEach((e, idx) => mkBtn(e.name, idx));
 }
 
+function renderFxGrid() {
+  const grid = $('fxGrid');
+  grid.innerHTML = '';
+  RARE_FX.forEach((item, idx) => {
+    const b = document.createElement('button');
+    b.className = 'fx-btn';
+    b.textContent = item.name;
+    b.dataset.idx = idx;
+    b.onclick = () => {
+      activeRare = idx;
+      rareUntil = performance.now() + 5500;
+      for (const el of grid.children) el.classList.toggle('active', Number(el.dataset.idx) === idx);
+      if (ble.connected) ble.sendFx(idx).catch((e) => log(e.message));
+    };
+    grid.appendChild(b);
+  });
+}
+
 function syncConfigInputs() {
   $('colBody').value = hexOf(cfg.body);
   $('colPupL').value = hexOf(cfg.pupL);
@@ -141,6 +174,12 @@ function syncConfigInputs() {
   $('rngSpin').value = cfg.spin * 2;
   $('spinVal').textContent = `${cfg.spin * 2}°/s`;
   $('chkLockExpr').checked = cfg.expr !== EXPR_AUTO;
+
+  const cw = COLORWAYS.find((c) => sameRgb(cfg.body, c.body) && sameRgb(cfg.pupL, c.pupL) && sameRgb(cfg.pupR, c.pupR));
+  const totalW = COLORWAYS.reduce((a, c) => a + c.weight, 0);
+  const cwLabel = cw ? `${cw.name} (${((100 * cw.weight) / totalW).toFixed(1)}%)` : 'custom';
+  $('cwInfo').textContent = `${cwLabel} · ${SHAPES[cfg.shape] || 'circle'}`;
+  renderColorways($('txtCwSearch').value);
 
   for (const b of $('shapeSeg').children) b.classList.toggle('active', Number(b.dataset.idx) === cfg.shape);
   for (const b of $('energySeg').children) b.classList.toggle('active', Number(b.dataset.idx) === cfg.energy);
@@ -241,7 +280,7 @@ $('btnConnect').onclick = async () => {
     const devCfg = await ble.readConfig();
     if (devCfg) {
       cfg = devCfg;
-      $('chkLinkPupils').checked = hexOf(cfg.pupL) === hexOf(cfg.pupR);
+      $('chkLinkPupils').checked = sameRgb(cfg.pupL, cfg.pupR);
       syncConfigInputs();
     }
     updateConnUi();
@@ -255,15 +294,47 @@ ble.onDisconnect = () => updateConnUi();
 ble.onMode = (m) => { deviceMode = m; updateConnUi(); };
 ble.onLog = log;
 
-$('colBody').oninput = (e) => { cfg.body = rgbOf(e.target.value); pushConfig(); };
+$('txtCwSearch').oninput = (e) => renderColorways(e.target.value);
+
+$('btnReroll').onclick = async () => {
+  if (ble.connected) {
+    try {
+      await ble.reroll();
+      await new Promise((r) => setTimeout(r, 80));
+      const devCfg = await ble.readConfig();
+      if (devCfg) {
+        cfg = devCfg;
+        $('chkLinkPupils').checked = sameRgb(cfg.pupL, cfg.pupR);
+        syncConfigInputs();
+      }
+      log(`Rolled new unit seed -> ${$('cwInfo').textContent}`);
+      return;
+    } catch (e) {
+      log(e.message);
+    }
+  }
+  const pick = rollDesign();
+  const cw = COLORWAYS[pick.colorway];
+  cfg.shape = pick.shape;
+  cfg.body = [...cw.body];
+  cfg.pupL = [...cw.pupL];
+  cfg.pupR = [...cw.pupR];
+  $('chkLinkPupils').checked = sameRgb(cw.pupL, cw.pupR);
+  syncConfigInputs();
+  log(`Rolled ${cw.name} · ${SHAPES[cfg.shape]}`);
+};
+
+$('colBody').oninput = (e) => { cfg.body = rgbOf(e.target.value); syncConfigInputs(); pushConfig(); };
 $('colPupL').oninput = (e) => {
   cfg.pupL = rgbOf(e.target.value);
   if ($('chkLinkPupils').checked) { cfg.pupR = [...cfg.pupL]; $('colPupR').value = e.target.value; }
+  syncConfigInputs();
   pushConfig();
 };
 $('colPupR').oninput = (e) => {
   cfg.pupR = rgbOf(e.target.value);
   if ($('chkLinkPupils').checked) { cfg.pupL = [...cfg.pupR]; $('colPupL').value = e.target.value; }
+  syncConfigInputs();
   pushConfig();
 };
 
@@ -282,13 +353,15 @@ $('rngSpin').oninput = (e) => {
 };
 
 $('btnWake').onclick = () => {
-  activeExpr = 5;
+  activeRare = -1;
+  activeExpr = 45;
   poseUntil = performance.now() + 1200;
   if (ble.connected) ble.wake().catch((e) => log(e.message));
 };
 
 $('btnReset').onclick = async () => {
   cfg = defaultConfig();
+  activeRare = -1;
   syncConfigInputs();
   if (ble.connected) await ble.resetConfig().catch((e) => log(e.message));
   log('Config reset to defaults');
@@ -411,9 +484,13 @@ spotify.onTrack = async (track) => {
   if (ble.connected) await syncMediaToDevice();
 };
 
-// ---- Live 240x240 Simulator Loop ----
-let simAngle = 0, simRingShift = 0, simSweep = 0, simBlink = 0, nextBlinkAt = 2400;
-let lastFrame = performance.now();
+// ---- Live 240x240 Simulator Loop (with smooth interpolation, saccades, blinks, & rare FX) ----
+const simEye = { ...targetForExpr(45), colOvr: [0, 0, 0] };
+let sacGx = 0, sacGy = 0, nextSacAt = 1600, blinkAt = -1e4, nextBlinkAt = 2400;
+let simAngle = 0, simRingShift = 0, simSweep = 0, lastFrame = performance.now();
+
+const blinkCurve = (b) => (b < 80 ? (b / 80) * 0.95 : b < 200 ? (1 - (b - 80) / 120) * 0.95 : 0);
+
 function tickSim(now) {
   const dt = Math.min(0.1, (now - lastFrame) / 1000);
   lastFrame = now;
@@ -428,14 +505,58 @@ function tickSim(now) {
     simSweep = (simSweep + 2.2 * dt) % (Math.PI * 2);
     drawVinylPreview(ctx, coverCanvas, ringCanvas, accentRgb, simAngle, simRingShift, simSweep);
   } else {
-    if (now > nextBlinkAt) {
-      const phase = now - nextBlinkAt;
-      if (phase < 180) simBlink = Math.sin((phase / 180) * Math.PI);
-      else { simBlink = 0; nextBlinkAt = now + 2200 + Math.random() * 3500; }
+    if (activeRare >= 0 && now >= rareUntil) {
+      activeRare = -1;
+      for (const el of $('fxGrid').children) el.classList.remove('active');
     }
-    let idx = cfg.expr !== EXPR_AUTO ? cfg.expr : (now < poseUntil && activeExpr !== EXPR_AUTO ? activeExpr : 0);
-    if (idx >= EXPRS.length) idx = 0;
-    drawEyesPreview(ctx, cfg, EXPRS[idx], simBlink, now / 450);
+
+    let tgt;
+    if (activeRare >= 0) {
+      const item = RARE_FX[activeRare];
+      tgt = targetForExpr(item.expr);
+      tgt.fx = item.fx;
+      tgt.fxP = (now - (rareUntil - 5500)) * 0.0015;
+      if (item.fx === 13) { tgt.smile = 1; tgt.gy = Math.sin(tgt.fxP * 6) * 3; }
+      if (item.fx === 14) tgt.pupR = 0.45;
+    } else {
+      const exprIdx = cfg.expr !== EXPR_AUTO ? cfg.expr : (now < poseUntil && activeExpr !== EXPR_AUTO ? activeExpr : 0);
+      tgt = targetForExpr(exprIdx);
+      if (cfg.expr === EXPR_AUTO && now >= poseUntil) {
+        if (now > nextSacAt) {
+          nextSacAt = now + 900 + Math.random() * 2300;
+          if (Math.random() < 0.33) { sacGx = 0; sacGy = 0; }
+          else { sacGx = Math.random() * 28 - 14; sacGy = Math.random() * 12 - 6; }
+        }
+        tgt.gx += sacGx; tgt.gy += sacGy;
+      }
+    }
+
+    if (now > nextBlinkAt) {
+      blinkAt = now;
+      nextBlinkAt = now + (Math.random() < 0.1 ? 200 : 2200 + Math.random() * 4300);
+    }
+    const blink = blinkCurve(now - blinkAt);
+
+    const k = (spd) => 1 - Math.pow(1 - spd, dt * 30);
+    simEye.gx += (tgt.gx - simEye.gx) * k(0.14);
+    simEye.gy += (tgt.gy - simEye.gy) * k(0.14);
+    simEye.blinkT += (tgt.blinkT - simEye.blinkT) * k(0.18);
+    simEye.pupR += (tgt.pupR - simEye.pupR) * k(0.08);
+    simEye.irX += (tgt.irX - simEye.irX) * k(0.08);
+    simEye.irY += (tgt.irY - simEye.irY) * k(0.08);
+    simEye.bwL += (tgt.bwL - simEye.bwL) * k(0.07);
+    simEye.bwR += (tgt.bwR - simEye.bwR) * k(0.07);
+    simEye.bwY += (tgt.bwY - simEye.bwY) * k(0.07);
+    simEye.smile += (tgt.smile - simEye.smile) * k(0.07);
+
+    const frameEye = {
+      ...simEye,
+      blinkT: Math.max(simEye.blinkT, blink),
+      blinkB: Math.max(simEye.blinkT, blink) * 0.45,
+      fx: tgt.fx,
+      fxP: tgt.fxP,
+    };
+    drawEyesPreview(ctx, cfg, frameEye, now);
   }
   requestAnimationFrame(tickSim);
 }
@@ -444,6 +565,7 @@ function tickSim(now) {
 renderColorways();
 renderSegmented();
 renderExprGrid();
+renderFxGrid();
 syncConfigInputs();
 setCoverSource(buildSampleCover('Midnight Drive'), true);
 updateRingFromInputs($('txtTitle').value, $('txtArtist').value);
