@@ -1,0 +1,74 @@
+#pragma once
+#include <stdint.h>`r`n#include <stddef.h>
+
+#define FW_VER_MAJOR 1
+#define FW_VER_MINOR 0
+#define PROTO_VER    1
+
+// ---- Wiring (XIAO ESP32-C3 -> GC9A01), GPIO numbers --------------------
+constexpr int PIN_SCLK = 8;   // D8
+constexpr int PIN_MOSI = 10;  // D10
+constexpr int PIN_DC   = 5;   // D3
+constexpr int PIN_CS   = 3;   // D1
+constexpr int PIN_RST  = 4;   // D2
+
+#ifndef SPI_WRITE_HZ
+#define SPI_WRITE_HZ 40000000
+#endif
+#ifndef PANEL_INVERT
+#define PANEL_INVERT 1        // most GC9A01 round modules need inversion on
+#endif
+
+// ---- Geometry ----------------------------------------------------------
+constexpr int SCREEN = 240;
+constexpr int CX = 120, CY = 120;
+
+constexpr int COVER_SIZE  = 120;                           // px, square
+constexpr int COVER_BYTES = COVER_SIZE * COVER_SIZE * 2;   // RGB565 big-endian
+constexpr int RING_W      = 1024;                          // columns around 360 deg
+constexpr int RING_H      = 16;                            // radial rows
+constexpr int RING_STRIDE = RING_W / 8;                    // bytes per row
+constexpr int RING_BYTES  = RING_STRIDE * RING_H;
+
+// ---- Persisted / BLE-visible configuration (16 bytes on the wire) -----
+struct CharmConfig {
+  uint8_t version;      // 0
+  uint8_t shape;        // 1  0 round,1 slit,2 dot,3 solid
+  uint8_t body[3];      // 2-4
+  uint8_t pupL[3];      // 5-7
+  uint8_t pupR[3];      // 8-10
+  uint8_t expr;         // 11 0..12 locked, 255 auto
+  uint8_t energy;       // 12 0 calm,1 normal,2 lively
+  uint8_t spin;         // 13 deg/s = spin*2
+  uint8_t reserved[2];  // 14-15
+};
+static_assert(sizeof(CharmConfig) == 16, "CharmConfig must be 16 bytes");
+
+inline CharmConfig defaultConfig() {
+  CharmConfig c = {};
+  c.version = 1; c.shape = 0;
+  c.body[0] = 255; c.body[1] = 176; c.body[2] = 0;     // amber
+  c.pupL[0] = 60;  c.pupL[1] = 30;  c.pupL[2] = 0;
+  c.pupR[0] = 60;  c.pupR[1] = 30;  c.pupR[2] = 0;
+  c.expr = 255; c.energy = 1; c.spin = 60;              // 120 deg/s
+  return c;
+}
+
+// ---- Shared protocol constants ----------------------------------------
+enum : uint8_t {
+  OP_PLAYBACK = 0x01, OP_POSE = 0x02, OP_WAKE = 0x03,
+  OP_COVER_BEGIN = 0x10, OP_COVER_COMMIT = 0x11,
+  OP_RING_BEGIN = 0x12,  OP_RING_COMMIT = 0x13,
+  OP_RESET = 0x20, OP_CLEAR_COVER = 0x30,
+};
+enum : uint8_t {
+  ST_COVER_OK = 0x01, ST_RING_OK = 0x02, ST_COVER_BAD = 0x81, ST_RING_BAD = 0x82,
+  ST_MODE = 0x10,
+};
+enum : uint8_t { PKT_COVER = 1, PKT_RING = 2 };
+
+inline uint16_t fletcher16(const uint8_t* d, size_t n) {
+  uint16_t s1 = 0, s2 = 0;
+  for (size_t i = 0; i < n; i++) { s1 = (s1 + d[i]) % 255; s2 = (s2 + s1) % 255; }
+  return (uint16_t)((s2 << 8) | s1);
+}
