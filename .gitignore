@@ -1,6 +1,48 @@
-.pio/
-.vscode/
-node_modules/
-*.log
-.DS_Store
+# Reference repository
 ref/
+
+# PlatformIO
+.pio/
+**/.pio/
+.pioenvs/
+.piolibdeps/
+compile_commands.json
+
+# C/C++ & Build artifacts
+*.o
+*.d
+*.bin
+*.elf
+*.map
+
+# Node.js
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# IDEs & Editors
+.vscode/
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs & temporary files
+*.log
+*.tmp
+*.bak
