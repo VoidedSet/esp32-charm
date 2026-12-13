@@ -1,0 +1,254 @@
+import {
+  UUID, OP, ST, PKT,
+  fletcher16, encodeConfig, decodeConfig,
+  ctlPlayback, ctlPose, ctlSimple, ctlCommit, packets,
+} from './protocol.js';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export class CharmBle {
+  constructor() {
+    this.device = null;
+    this.server = null;
+    this.chars = {};
+    this.queue = Promise.resolve();
+    this.waiters = [];
+    this.wakeLock = null;
+    this.heartbeat = null;
+    this.lastPlayback = null;
+    this.onDisconnect = null;
+    this.onMode = null;
+    this.onLog = null;
+  }
+
+  get connected() {
+    return Boolean(this.server && this.server.connected);
+  }
+
+  log(msg) {
+    if (this.onLog) this.onLog(msg);
+  }
+
+  enqueue(fn) {
+    const p = this.queue.then(fn, fn);
+    this.queue = p.catch(() => {});
+    return p;
+  }
+
+  async connect() {
+    if (!navigator.bluetooth) {
+      throw new Error('Web Bluetooth is not available in this browser.');
+    }
+    this.device = await navigator.bluetooth.requestDevice({
+      filters: [{ services: [UUID.service] }],
+    });
+    this.device.addEventListener('gattserverdisconnected', () => this.handleDisconnect());
+    this.server = await this.device.gatt.connect();
+    const svc = await this.server.getPrimaryService(UUID.service);
+    this.chars = {
+      config:  await svc.getCharacteristic(UUID.config),
+      control: await svc.getCharacteristic(UUID.control),
+      data:    await svc.getCharacteristic(UUID.data),
+      status:  await svc.getCharacteristic(UUID.status),
+      info:    await svc.getCharacteristic(UUID.info),
+    };
+    this.chars.status.addEventListener('characteristicvaluechanged', (ev) => this.handleStatus(ev));
+    await this.chars.status.startNotifications();
+    this.log(`Connected to ${this.device.name || 'Charm'}`);
+  }
+
+  async disconnect() {
+    this.stopHeartbeat();
+    await this.releaseWakeLock();
+    if (this.device && this.device.gatt.connected) {
+      this.device.gatt.disconnect();
+    }
+  }
+
+  handleDisconnect() {
+    this.stopHeartbeat();
+    this.releaseWakeLock();
+    this.chars = {};
+    this.server = null;
+    for (const w of this.waiters.splice(0)) w.reject(new Error('Disconnected'));
+    this.log('Disconnected from Charm');
+    if (this.onDisconnect) this.onDisconnect();
+  }
+
+  handleStatus(ev) {
+    const dv = ev.target.value;
+    if (!dv || dv.byteLength < 1) return;
+    const code = dv.getUint8(0);
+    const a = dv.byteLength > 1 ? dv.getUint8(1) : 0;
+    if (code === ST.MODE && this.onMode) {
+      this.onMode(a);
+    }
+    for (let i = 0; i < this.waiters.length; i++) {
+      if (this.waiters[i].codes.includes(code)) {
+        const [w] = this.waiters.splice(i, 1);
+        clearTimeout(w.timer);
+        w.resolve(code);
+        break;
+      }
+    }
+  }
+
+  waitForStatus(codes, timeoutMs = 4500) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        const idx = this.waiters.indexOf(entry);
+        if (idx >= 0) this.waiters.splice(idx, 1);
+        reject(new Error('Timed out waiting for device ACK'));
+      }, timeoutMs);
+      const entry = { codes, resolve, reject, timer };
+      this.waiters.push(entry);
+    });
+  }
+
+  async readInfo() {
+    return this.enqueue(async () => {
+      const dv = await this.chars.info.readValue();
+      const b = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength);
+      return {
+        protoVer: b[0],
+        fw: `${b[1]}.${b[2]}`,
+        coverSize: b[3],
+        ringW: b[4] | (b[5] << 8),
+        ringH: b[6],
+      };
+    });
+  }
+
+  async readConfig() {
+    return this.enqueue(async () => {
+      const dv = await this.chars.config.readValue();
+      return decodeConfig(new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength));
+    });
+  }
+
+  async writeConfig(cfg) {
+    if (!this.connected) return;
+    return this.enqueue(() => this.chars.config.writeValueWithResponse(encodeConfig(cfg)));
+  }
+
+  async writeControl(bytes) {
+    if (!this.connected) return;
+    return this.enqueue(() => this.chars.control.writeValueWithResponse(bytes));
+  }
+
+  async sendPose(id, holdSec = 3) {
+    return this.writeControl(ctlPose(id, holdSec));
+  }
+
+  async wake() {
+    return this.writeControl(ctlSimple(OP.WAKE));
+  }
+
+  async resetConfig() {
+    return this.writeControl(ctlSimple(OP.RESET));
+  }
+
+  async clearCover() {
+    return this.writeControl(ctlSimple(OP.CLEAR_COVER));
+  }
+
+  async sendPlayback(playing, accentRgb) {
+    this.lastPlayback = { playing, accentRgb: [...accentRgb] };
+    if (playing) {
+      this.startHeartbeat();
+      await this.requestWakeLock();
+    } else {
+      this.stopHeartbeat();
+      await this.releaseWakeLock();
+    }
+    if (!this.connected) return;
+    return this.writeControl(ctlPlayback(playing, accentRgb));
+  }
+
+  startHeartbeat() {
+    if (this.heartbeat) return;
+    this.heartbeat = setInterval(() => {
+      if (this.connected && this.lastPlayback?.playing) {
+        this.writeControl(ctlPlayback(true, this.lastPlayback.accentRgb)).catch(() => {});
+      }
+    }, 9000);
+  }
+
+  stopHeartbeat() {
+    if (this.heartbeat) {
+      clearInterval(this.heartbeat);
+      this.heartbeat = null;
+    }
+  }
+
+  async requestWakeLock() {
+    if (this.wakeLock || !('wakeLock' in navigator)) return;
+    try {
+      this.wakeLock = await navigator.wakeLock.request('screen');
+      this.wakeLock.addEventListener('release', () => { this.wakeLock = null; });
+    } catch {
+      // Ignore if page is hidden or battery saver blocks wake lock
+    }
+  }
+
+  async releaseWakeLock() {
+    if (!this.wakeLock) return;
+    try { await this.wakeLock.release(); } catch {}
+    this.wakeLock = null;
+  }
+
+  async transferBlob(type, beginOp, commitOp, okCode, badCode, bytes, onProgress) {
+    if (!this.connected) return false;
+    return this.enqueue(async () => {
+      const sum = fletcher16(bytes);
+      const canNoRsp = Boolean(this.chars.data.properties.writeWithoutResponse);
+
+      for (let attempt = 0; attempt < 2; attempt++) {
+        let chunk = attempt === 0 ? 160 : 80;
+        await this.chars.control.writeValueWithResponse(ctlSimple(beginOp));
+
+        let sent = 0;
+        let idx = 0;
+        const list = [...packets(type, bytes, chunk)];
+        for (let i = 0; i < list.length; i++) {
+          const pkt = list[i];
+          try {
+            if (canNoRsp) await this.chars.data.writeValueWithoutResponse(pkt);
+            else await this.chars.data.writeValueWithResponse(pkt);
+          } catch (err) {
+            if (chunk > 40) {
+              chunk = Math.max(40, chunk >> 1);
+              this.log(`BLE write error, retrying with ${chunk}B chunks`);
+              break;
+            }
+            throw err;
+          }
+          sent += pkt.length - 3;
+          idx++;
+          if (onProgress) onProgress(sent / bytes.length);
+          if (canNoRsp && idx % 6 === 0) await sleep(12);
+        }
+
+        if (sent !== bytes.length) continue;
+        const ackPromise = this.waitForStatus([okCode, badCode]);
+        await this.chars.control.writeValueWithResponse(ctlCommit(commitOp, bytes.length, sum));
+        const res = await ackPromise;
+        if (res === okCode) return true;
+        this.log(`Checksum mismatch on ${type === PKT.COVER ? 'cover' : 'ring'}, retrying...`);
+      }
+      throw new Error('Transfer failed after retry');
+    });
+  }
+
+  transferCover(bytes, onProgress) {
+    return this.transferBlob(
+      PKT.COVER, OP.COVER_BEGIN, OP.COVER_COMMIT, ST.COVER_OK, ST.COVER_BAD, bytes, onProgress,
+    );
+  }
+
+  transferRing(bytes, onProgress) {
+    return this.transferBlob(
+      PKT.RING, OP.RING_BEGIN, OP.RING_COMMIT, ST.RING_OK, ST.RING_BAD, bytes, onProgress,
+    );
+  }
+}
