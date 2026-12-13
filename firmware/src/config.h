@@ -1,5 +1,6 @@
 #pragma once
-#include <stdint.h>`r`n#include <stddef.h>
+#include <stdint.h>
+#include <stddef.h>
 
 #define FW_VER_MAJOR 1
 #define FW_VER_MINOR 0

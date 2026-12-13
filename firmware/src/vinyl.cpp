@@ -49,11 +49,15 @@ bool VinylRenderer::begin(FrameBuf* fb) {
 
 void VinylRenderer::setAccent(uint8_t r, uint8_t g, uint8_t b) {
   // keep the ring visible on black: lift very dark colours
-  int mx = max(r, max(g, b));
+  int mx = max((int)r, max((int)g, (int)b));
   if (mx < 110) {
     float k = mx ? 110.0f / mx : 0;
     if (mx == 0) { r = g = b = 110; }
-    else { r = min(255, (int)(r * k)); g = min(255, (int)(g * k)); b = min(255, (int)(b * k)); }
+    else {
+      r = (uint8_t)min(255, (int)(r * k));
+      g = (uint8_t)min(255, (int)(g * k));
+      b = (uint8_t)min(255, (int)(b * k));
+    }
   }
   acc_[0] = r; acc_[1] = g; acc_[2] = b;
   buildPalette();
@@ -65,19 +69,25 @@ void VinylRenderer::buildPalette() {
   pal_[Z_GB]   = fb_->rgb(30, 30, 36);
   pal_[Z_GLA]  = fb_->rgb(58, 58, 68);
   pal_[Z_GLB]  = fb_->rgb(92, 92, 106);
-  pal_[Z_ACC]  = fb_->rgb(acc_[0] * 0.55f, acc_[1] * 0.55f, acc_[2] * 0.55f);
-  pal_[Z_ACCB] = fb_->rgb(acc_[0] + (255 - acc_[0]) * 0.35f, acc_[1] + (255 - acc_[1]) * 0.35f, acc_[2] + (255 - acc_[2]) * 0.35f);
-  pal_[Z_TEXT] = fb_->rgb(235 - (255 - acc_[0]) * 0.1f, 235 - (255 - acc_[1]) * 0.1f, 235 - (255 - acc_[2]) * 0.1f);
+  pal_[Z_ACC]  = fb_->rgb((uint8_t)(acc_[0] * 0.55f), (uint8_t)(acc_[1] * 0.55f), (uint8_t)(acc_[2] * 0.55f));
+  pal_[Z_ACCB] = fb_->rgb((uint8_t)(acc_[0] + (255 - acc_[0]) * 0.35f),
+                          (uint8_t)(acc_[1] + (255 - acc_[1]) * 0.35f),
+                          (uint8_t)(acc_[2] + (255 - acc_[2]) * 0.35f));
+  pal_[Z_TEXT] = fb_->rgb((uint8_t)(235 - (255 - acc_[0]) * 0.1f),
+                          (uint8_t)(235 - (255 - acc_[1]) * 0.1f),
+                          (uint8_t)(235 - (255 - acc_[2]) * 0.1f));
 }
 
 void VinylRenderer::update(float dt) {
   angle_ += spin_ * dt * (PI_F / 180.0f);
-  if (angle_ > 2 * PI_F) angle_ -= 2 * PI_F;
+  while (angle_ >= 2 * PI_F) angle_ -= 2 * PI_F;
+  while (angle_ < 0) angle_ += 2 * PI_F;
   // text ring moves the opposite way, slower so it stays readable
   ringPos_ -= (spin_ * 0.30f + 14.0f) * dt * (RING_W / 360.0f);
-  if (ringPos_ < -RING_W) ringPos_ += RING_W;
+  while (ringPos_ < 0) ringPos_ += RING_W;
+  while (ringPos_ >= RING_W) ringPos_ -= RING_W;
   sweep_ += 2.2f * dt;
-  if (sweep_ > 2 * PI_F) sweep_ -= 2 * PI_F;
+  while (sweep_ >= 2 * PI_F) sweep_ -= 2 * PI_F;
 }
 
 void VinylRenderer::render() {
@@ -117,8 +127,8 @@ void VinylRenderer::render() {
   const int32_t ci = (int32_t)(c * 65536), si = (int32_t)(s * 65536);
   const int32_t mid = (COVER_SIZE / 2) << 16;
   const Dir mk1 = dirOf(angle_), mk2 = dirOf(angle_ + 0.5f);
-  const uint16_t labelA = fb_->rgb(acc_[0] * 0.5f, acc_[1] * 0.5f, acc_[2] * 0.5f);
-  const uint16_t labelB = fb_->rgb(acc_[0] * 0.8f, acc_[1] * 0.8f, acc_[2] * 0.8f);
+  const uint16_t labelA = fb_->rgb((uint8_t)(acc_[0] * 0.5f), (uint8_t)(acc_[1] * 0.5f), (uint8_t)(acc_[2] * 0.5f));
+  const uint16_t labelB = fb_->rgb((uint8_t)(acc_[0] * 0.8f), (uint8_t)(acc_[1] * 0.8f), (uint8_t)(acc_[2] * 0.8f));
   for (int dy = -R_COVER; dy <= R_COVER; dy++) {
     const int y = CY + dy;
     const int h = (int)sqrtf((float)(R_COVER * R_COVER - dy * dy));

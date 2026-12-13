@@ -109,15 +109,19 @@ void BleLink::notify(uint8_t code, uint8_t a, uint8_t b, uint8_t c) {
 }
 
 void BleLink::onConnect(uint16_t) {
+  portENTER_CRITICAL(&g_mux);
   connected_ = true;
   coverRx_ = ringRx_ = coverPending_ = ringPending_ = false;
-  raise(EV_CONNECT);
+  events_ |= EV_CONNECT;
+  portEXIT_CRITICAL(&g_mux);
 }
 
 void BleLink::onDisconnect() {
+  portENTER_CRITICAL(&g_mux);
   connected_ = false; needAdvertise_ = true;
   coverRx_ = ringRx_ = coverPending_ = ringPending_ = false;
-  raise(EV_DISCONNECT);
+  events_ |= EV_DISCONNECT;
+  portEXIT_CRITICAL(&g_mux);
 }
 
 void BleLink::onConfigWrite(const uint8_t* d, size_t n) {
@@ -171,12 +175,12 @@ void BleLink::onDataWrite(const uint8_t* d, size_t n) {
   const uint8_t type = d[0];
   const uint32_t off = d[1] | (d[2] << 8);
   const size_t len = n - 3;
-  if (type == PKT_COVER && coverRx_) {
-    if (off + len > (uint32_t)COVER_BYTES) { coverOverflow_ = true; return; }
+  if (type == PKT_COVER && coverRx_ && !coverPending_) {
+    if (off != coverCount_ || off + len > (uint32_t)COVER_BYTES) { coverOverflow_ = true; return; }
     memcpy(coverStage + off, d + 3, len);
     coverCount_ += len;
-  } else if (type == PKT_RING && ringRx_) {
-    if (off + len > (uint32_t)RING_BYTES) { ringOverflow_ = true; return; }
+  } else if (type == PKT_RING && ringRx_ && !ringPending_) {
+    if (off != ringCount_ || off + len > (uint32_t)RING_BYTES) { ringOverflow_ = true; return; }
     memcpy(ringStage + off, d + 3, len);
     ringCount_ += len;
   }

@@ -22,7 +22,7 @@ class LGFX : public lgfx::LGFX_Device {
       c.spi_mode = 0;
       c.freq_write = SPI_WRITE_HZ;
       c.freq_read = 0;
-      c.spi_3wire = true;
+      c.spi_3wire = false;
       c.use_lock = false;
       c.dma_channel = SPI_DMA_CH_AUTO;
       c.pin_sclk = PIN_SCLK;

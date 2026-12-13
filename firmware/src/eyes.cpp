@@ -214,8 +214,8 @@ void EyeEngine::drawEye(int ecx, int ecy, bool left, uint16_t body, uint16_t pup
         const float h = crx * sqrtf(1 - cq * cq);
         const int hl = (int)floorf(ecx - h), hr = (int)ceilf(ecx + h);
         n = 0;
-        if (hl >= a) { pa[n] = a; pb[n] = fminf(c, hl); n++; }
-        if (hr <= c) { pa[n] = fmaxf(a, hr); pb[n] = c; n++; }
+        if (hl >= a) { pa[n] = a; pb[n] = c < hl ? c : hl; n++; }
+        if (hr <= c) { pa[n] = a > hr ? a : hr; pb[n] = c; n++; }
       }
     }
     // pupil span for this row
