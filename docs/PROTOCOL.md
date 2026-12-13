@@ -1,0 +1,62 @@
+# BLE Protocol v1
+
+Device name: `Charm`. Advertises the service UUID below (Web Bluetooth filters on it).
+
+| Item | UUID |
+|---|---|
+| Service | `7c3a0001-5b1e-4f6a-9d2c-1a8e0c4b7f00` |
+| CONFIG  (read, write) | `7c3a0002-…` |
+| CONTROL (write)       | `7c3a0003-…` |
+| DATA    (write w/o response) | `7c3a0004-…` |
+| STATUS  (read, notify)| `7c3a0005-…` |
+| INFO    (read)        | `7c3a0006-…` |
+
+(`…` = `-5b1e-4f6a-9d2c-1a8e0c4b7f00`.) All multi-byte ints little-endian.
+
+## INFO (read, 8 bytes)
+`[protoVer, fwMajor, fwMinor, coverSize, ringW lo, ringW hi, ringH, reserved]`
+→ v1: `1, 1, 0, 120, 0x00, 0x04 (=1024), 16, 0`.
+
+## CONFIG (16 bytes, persisted in NVS after 2 s)
+| idx | field |
+|---|---|
+| 0 | version (=1) |
+| 1 | shape: 0 round, 1 slit, 2 dot, 3 solid |
+| 2-4 | eye body RGB |
+| 5-7 | left pupil RGB |
+| 8-10 | right pupil RGB |
+| 11 | expression: 0..12 locked, 255 auto |
+| 12 | energy: 0 calm, 1 normal, 2 lively |
+| 13 | vinyl spin, deg/s = value × 2 |
+| 14-15 | reserved (0) |
+
+## CONTROL opcodes (write with response)
+| op | payload | meaning |
+|---|---|---|
+| 0x01 | state(0/1), r, g, b | PLAYBACK. Also heartbeat: resend every ≤10 s while playing (device reverts to Idle after 45 s of silence) |
+| 0x02 | expr, holdSec | POSE: show expression temporarily |
+| 0x03 | – | WAKE / poke |
+| 0x10 | – | COVER_BEGIN (reset receive counter) |
+| 0x11 | len u16, fletcher16 u16 | COVER_COMMIT |
+| 0x12 | – | RING_BEGIN |
+| 0x13 | len u16, fletcher16 u16 | RING_COMMIT |
+| 0x20 | – | RESET config to defaults |
+| 0x30 | – | CLEAR_COVER (placeholder label, no art) |
+
+## DATA packet (write without response)
+`[type, offset u16, payload…]` — type 1 = cover bytes, 2 = ring bytes. `offset` is a byte
+offset, chunks are sequential. Chunk payload ≤ MTU-6 (web app uses 160, halves on error).
+
+- **Cover**: 120×120 RGB565, **big-endian** (high byte first), row-major, 28 800 B.
+- **Ring**: 1024×16, 1 bit/pixel, row-major, 128 B/row, MSB = leftmost column, 1 = ink,
+  row 0 = outer (top of glyphs), column 0 = 12 o'clock, increasing clockwise. Seamless wrap.
+
+Fletcher-16: `s1=(s1+b)%255; s2=(s2+s1)%255; return s2<<8|s1`.
+
+## STATUS notifications `[code, a, b, c]`
+`0x01` cover ok · `0x02` ring ok · `0x81` cover rejected · `0x82` ring rejected ·
+`0x10` mode (a: 0 idle, 1 vinyl).
+
+## Transfer sequence
+`COVER_BEGIN → DATA… → COVER_COMMIT → wait STATUS 0x01/0x81`, then same for ring, then
+`PLAYBACK(1, accent)`. The web app never sends DATA while a commit is un-acked.
