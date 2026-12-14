@@ -56,6 +56,7 @@ const spotify = new SpotifyBridge();
 
 let cfg = loadLocalCfg() || defaultConfig();
 let charmName = loadCharmName();
+let homeActive = false;
 let activeExpr = EXPR_AUTO;
 let poseUntil = 0;
 let activeRare = -1;
@@ -1647,16 +1648,86 @@ function startDevSimulator() {
   requestAnimationFrame(tickSim);
 }
 
+// ---- Web Home / Project Page (never shown inside Android APK) ----
+function hasEnteredWeb() {
+  try { return localStorage.getItem('charm.enteredWeb.v1') === '1'; } catch { return false; }
+}
+
+function markEnteredWeb() {
+  try { localStorage.setItem('charm.enteredWeb.v1', '1'); } catch {}
+}
+
+let homeBlobRaf = 0;
+let homeYaw = 0;
+let homePitch = 0;
+function tickHomePreview(now) {
+  if (!homeActive) { homeBlobRaf = 0; return; }
+  const c = $('homePreviewBlob');
+  if (c) {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const size = 240;
+    const px = Math.round(size * dpr);
+    if (c.width !== px) c.width = c.height = px;
+    const ctx = c.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const rect = c.getBoundingClientRect();
+    const cx = rect.left + rect.width * 0.5;
+    const cy = rect.top + rect.height * 0.5;
+    const ty = pointer.active ? clamp((pointer.x - cx) / 280, -1, 1) * 0.34 : Math.sin(now / 1300) * 0.18;
+    const tp = pointer.active ? clamp((pointer.y - cy) / 280, -1, 1) * 0.26 : Math.cos(now / 1700) * 0.12;
+    homeYaw += (ty - homeYaw) * 0.1;
+    homePitch += (tp - homePitch) * 0.1;
+    const mb = reduceMotion ? 0 : blinkCurve(now % 3400);
+    drawSphereBlob(ctx, size, homeYaw, homePitch, homeYaw, homePitch, mb, 0, 0, 1, cfg.body, cfg.pupL, cfg.pupR, cfg.shape, null, null);
+  }
+  homeBlobRaf = requestAnimationFrame(tickHomePreview);
+}
+
+function openHomePage() {
+  homeActive = true;
+  document.body.classList.add('home-mode');
+  $('homePage').classList.remove('hidden');
+  if (!homeBlobRaf) homeBlobRaf = requestAnimationFrame(tickHomePreview);
+}
+
+function enterPetFromHome() {
+  markEnteredWeb();
+  homeActive = false;
+  document.body.classList.remove('home-mode');
+  $('homePage').classList.add('hidden');
+  if (homeBlobRaf) { cancelAnimationFrame(homeBlobRaf); homeBlobRaf = 0; }
+  if (!charmName) {
+    showIntro(false);
+  } else {
+    showLaunchSplash();
+  }
+}
+
+$('btnEnterPet')?.addEventListener('click', enterPetFromHome);
+$('btnEnterPetNav')?.addEventListener('click', enterPetFromHome);
+$('btnHomeLink')?.addEventListener('click', openHomePage);
+
 // ---- Boot ----
 if (isDevMode) {
   document.body.classList.add('dev-mode');
   initDevStudio();
 }
+if (!ble.isNative && $('btnHomeLink')) {
+  $('btnHomeLink').classList.remove('hidden');
+}
 measureLayout();
 applyBgCssVars();
 syncUi();
 updateConnUi();
-if (!charmName || params.has('intro')) {
+
+const shouldShowHome = !ble.isNative
+  && !isDevMode
+  && !params.has('pet')
+  && (params.has('home') || (!hasEnteredWeb() && !charmName));
+
+if (shouldShowHome) {
+  openHomePage();
+} else if (!charmName || params.has('intro')) {
   showIntro(false);
 } else if (!isDevMode) {
   showLaunchSplash();
