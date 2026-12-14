@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  rgbaToRgb565BE, dominantColor, packRing1bpp, planRing,
+  rgbaToRgb565BE, dominantColor, vinylPalette, contrastRatio, packRing1bpp, planRing, formatRingLabel,
 } from '../imaging.js';
 
 test('rgbaToRgb565BE encodes RGB565 big-endian and composites alpha on black', () => {
@@ -82,4 +82,26 @@ test('planRing repeats short titles, shrinks medium titles, and truncates very l
   assert.equal(long.count, 1);
   assert.equal(long.scale, 0.6);
   assert.equal(long.truncate, true);
+});
+
+test('vinylPalette produces vivid accent and readable high-contrast dark text', () => {
+  const rgba = new Uint8Array(64 * 4);
+  for (let i = 0; i < 64; i++) {
+    rgba[i * 4] = 240;
+    rgba[i * 4 + 1] = 86;
+    rgba[i * 4 + 2] = 74;
+    rgba[i * 4 + 3] = 255;
+  }
+  const pal = vinylPalette(rgba);
+  assert.ok(Math.max(...pal.accent) >= 205);
+  assert.ok(contrastRatio(pal.accent, pal.text) >= 5.0);
+});
+
+test('formatRingLabel uppercases and adds NOW PLAYING for short tracks', () => {
+  assert.equal(formatRingLabel('Water', 'Tyla'), 'WATER • TYLA • NOW PLAYING');
+  assert.equal(
+    formatRingLabel('A Very Long Song Title That Exceeds Limit', 'Artist Name'),
+    'A VERY LONG SONG TITLE THAT EXCEEDS LIMIT • ARTIST NAME',
+  );
+  assert.equal(formatRingLabel('', ''), 'NOW PLAYING');
 });

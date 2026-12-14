@@ -12,7 +12,7 @@ export const UUID = {
 export const COVER_SIZE = 120;
 export const COVER_BYTES = COVER_SIZE * COVER_SIZE * 2;
 export const RING_W = 1024;
-export const RING_H = 16;
+export const RING_H = 24;
 export const RING_STRIDE = RING_W / 8;
 export const RING_BYTES = RING_STRIDE * RING_H;
 
@@ -36,7 +36,7 @@ export function fletcher16(bytes) {
 const clamp8 = (v) => Math.max(0, Math.min(255, Math.round(v)));
 
 export function defaultConfig() {
-  return { shape: 1, body: [0xf9, 0x9f, 0x05], pupL: [0x6e, 0x61, 0x23], pupR: [0x6e, 0x61, 0x23], expr: EXPR_AUTO, energy: 1, spin: 60 };
+  return { shape: 1, body: [0xf9, 0x9f, 0x05], pupL: [0x6e, 0x61, 0x23], pupR: [0x6e, 0x61, 0x23], expr: EXPR_AUTO, energy: 1, spin: 22 };
 }
 
 export function encodeConfig(c) {
@@ -55,7 +55,11 @@ export function decodeConfig(u) {
   };
 }
 
-export const ctlPlayback = (playing, [r, g, b]) => Uint8Array.of(OP.PLAYBACK, playing ? 1 : 0, clamp8(r), clamp8(g), clamp8(b));
+export const ctlPlayback = (playing, [r, g, b], textRgb = null) => (
+  textRgb
+    ? Uint8Array.of(OP.PLAYBACK, playing ? 1 : 0, clamp8(r), clamp8(g), clamp8(b), clamp8(textRgb[0]), clamp8(textRgb[1]), clamp8(textRgb[2]))
+    : Uint8Array.of(OP.PLAYBACK, playing ? 1 : 0, clamp8(r), clamp8(g), clamp8(b))
+);
 export const ctlPose = (id, holdSec) => Uint8Array.of(OP.POSE, id & 255, Math.min(255, holdSec | 0));
 export const ctlFx = (id) => Uint8Array.of(OP.FX, id & 255);
 export const ctlSimple = (op) => Uint8Array.of(op);

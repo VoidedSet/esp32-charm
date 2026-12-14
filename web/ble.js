@@ -5,24 +5,56 @@ import {
 } from './protocol.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const hasNativeBridge = () => typeof window !== 'undefined' && Boolean(window.CharmNative);
+
+function bytesToBase64(bytes) {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+function base64ToBytes(b64) {
+  const bin = atob(b64 || '');
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
 
 export class CharmBle {
   constructor() {
     this.device = null;
     this.server = null;
     this.chars = {};
+    this.nativeConnected = false;
+    this.nativeName = 'Charm';
     this.queue = Promise.resolve();
     this.waiters = [];
     this.wakeLock = null;
     this.heartbeat = null;
     this.lastPlayback = null;
     this.onDisconnect = null;
+    this.onConnected = null;
     this.onMode = null;
+    this.onMusicSync = null;
     this.onLog = null;
+
+    if (typeof window !== 'undefined') {
+      window.__onCharmNativeEvent = (ev) => this.handleNativeEvent(ev);
+    }
+  }
+
+  get isNative() {
+    return hasNativeBridge();
   }
 
   get connected() {
+    if (this.isNative) return this.nativeConnected;
     return Boolean(this.server && this.server.connected);
+  }
+
+  get deviceName() {
+    if (this.isNative) return this.nativeName || 'Charm';
+    return this.device?.name || 'Charm';
   }
 
   log(msg) {
@@ -35,7 +67,30 @@ export class CharmBle {
     return p;
   }
 
+  handleNativeEvent(ev) {
+    if (!ev || !ev.type) return;
+    if (ev.type === 'connected') {
+      this.nativeConnected = true;
+      this.nativeName = ev.name || 'Charm';
+      this.log(`Connected to ${this.nativeName}`);
+      if (this.onConnected) this.onConnected();
+    } else if (ev.type === 'disconnected') {
+      this.nativeConnected = false;
+      this.handleDisconnect();
+    } else if (ev.type === 'status' && Array.isArray(ev.bytes)) {
+      this.dispatchStatusBytes(Uint8Array.from(ev.bytes));
+    } else if (ev.type === 'musicSync' && this.onMusicSync) {
+      this.onMusicSync(ev);
+    } else if (ev.type === 'log' && ev.message) {
+      this.log(ev.message);
+    }
+  }
+
   async connect() {
+    if (this.isNative) {
+      window.CharmNative.connect();
+      return;
+    }
     if (!navigator.bluetooth) {
       throw new Error('Web Bluetooth is not available in this browser.');
     }
@@ -60,6 +115,11 @@ export class CharmBle {
   async disconnect() {
     this.stopHeartbeat();
     await this.releaseWakeLock();
+    if (this.isNative) {
+      window.CharmNative.disconnect();
+      this.nativeConnected = false;
+      return;
+    }
     if (this.device && this.device.gatt.connected) {
       this.device.gatt.disconnect();
     }
@@ -70,16 +130,16 @@ export class CharmBle {
     this.releaseWakeLock();
     this.chars = {};
     this.server = null;
+    this.nativeConnected = false;
     for (const w of this.waiters.splice(0)) w.reject(new Error('Disconnected'));
     this.log('Disconnected from Charm');
     if (this.onDisconnect) this.onDisconnect();
   }
 
-  handleStatus(ev) {
-    const dv = ev.target.value;
-    if (!dv || dv.byteLength < 1) return;
-    const code = dv.getUint8(0);
-    const a = dv.byteLength > 1 ? dv.getUint8(1) : 0;
+  dispatchStatusBytes(bytes) {
+    if (!bytes || bytes.length < 1) return;
+    const code = bytes[0];
+    const a = bytes.length > 1 ? bytes[1] : 0;
     if (code === ST.MODE && this.onMode) {
       this.onMode(a);
     }
@@ -91,6 +151,12 @@ export class CharmBle {
         break;
       }
     }
+  }
+
+  handleStatus(ev) {
+    const dv = ev.target.value;
+    if (!dv || dv.byteLength < 1) return;
+    this.dispatchStatusBytes(new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength));
   }
 
   waitForStatus(codes, timeoutMs = 4500) {
@@ -106,6 +172,17 @@ export class CharmBle {
   }
 
   async readInfo() {
+    if (this.isNative) {
+      const b = base64ToBytes(window.CharmNative.readInfoBase64());
+      if (b.length < 7) return { protoVer: 1, fw: '1.0', coverSize: 120, ringW: 1024, ringH: 24 };
+      return {
+        protoVer: b[0],
+        fw: `${b[1]}.${b[2]}`,
+        coverSize: b[3],
+        ringW: b[4] | (b[5] << 8),
+        ringH: b[6],
+      };
+    }
     return this.enqueue(async () => {
       const dv = await this.chars.info.readValue();
       const b = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength);
@@ -120,6 +197,10 @@ export class CharmBle {
   }
 
   async readConfig() {
+    if (this.isNative) {
+      const b = base64ToBytes(window.CharmNative.readConfigBase64());
+      return decodeConfig(b);
+    }
     return this.enqueue(async () => {
       const dv = await this.chars.config.readValue();
       return decodeConfig(new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength));
@@ -128,11 +209,20 @@ export class CharmBle {
 
   async writeConfig(cfg) {
     if (!this.connected) return;
-    return this.enqueue(() => this.chars.config.writeValueWithResponse(encodeConfig(cfg)));
+    const wire = encodeConfig(cfg);
+    if (this.isNative) {
+      window.CharmNative.writeConfigBase64(bytesToBase64(wire));
+      return;
+    }
+    return this.enqueue(() => this.chars.config.writeValueWithResponse(wire));
   }
 
   async writeControl(bytes) {
     if (!this.connected) return;
+    if (this.isNative) {
+      window.CharmNative.writeControlBase64(bytesToBase64(bytes));
+      return;
+    }
     return this.enqueue(() => this.chars.control.writeValueWithResponse(bytes));
   }
 
@@ -160,8 +250,8 @@ export class CharmBle {
     return this.writeControl(ctlSimple(OP.CLEAR_COVER));
   }
 
-  async sendPlayback(playing, accentRgb) {
-    this.lastPlayback = { playing, accentRgb: [...accentRgb] };
+  async sendPlayback(playing, accentRgb, textRgb = null) {
+    this.lastPlayback = { playing, accentRgb: [...accentRgb], textRgb: textRgb ? [...textRgb] : null };
     if (playing) {
       this.startHeartbeat();
       await this.requestWakeLock();
@@ -170,14 +260,16 @@ export class CharmBle {
       await this.releaseWakeLock();
     }
     if (!this.connected) return;
-    return this.writeControl(ctlPlayback(playing, accentRgb));
+    return this.writeControl(ctlPlayback(playing, accentRgb, textRgb));
   }
 
   startHeartbeat() {
     if (this.heartbeat) return;
     this.heartbeat = setInterval(() => {
       if (this.connected && this.lastPlayback?.playing) {
-        this.writeControl(ctlPlayback(true, this.lastPlayback.accentRgb)).catch(() => {});
+        this.writeControl(
+          ctlPlayback(true, this.lastPlayback.accentRgb, this.lastPlayback.textRgb),
+        ).catch(() => {});
       }
     }, 9000);
   }
@@ -190,6 +282,7 @@ export class CharmBle {
   }
 
   async requestWakeLock() {
+    if (this.isNative) return;
     if (this.wakeLock || !('wakeLock' in navigator)) return;
     try {
       this.wakeLock = await navigator.wakeLock.request('screen');
@@ -207,6 +300,12 @@ export class CharmBle {
 
   async transferBlob(type, beginOp, commitOp, okCode, badCode, bytes, onProgress) {
     if (!this.connected) return false;
+    if (this.isNative) {
+      const ok = window.CharmNative.transferBlobBase64(type, beginOp, commitOp, okCode, badCode, bytesToBase64(bytes));
+      if (onProgress) onProgress(1);
+      if (!ok) throw new Error('Native BLE transfer failed');
+      return true;
+    }
     return this.enqueue(async () => {
       const sum = fletcher16(bytes);
       const canNoRsp = Boolean(this.chars.data.properties.writeWithoutResponse);

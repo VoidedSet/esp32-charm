@@ -24,6 +24,20 @@ function hsvOf(r, g, b) {
   return [h * 60, mx ? d / mx : 0, mx / 255];
 }
 
+function relLuminance([r, g, b]) {
+  const lin = (c) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+export function contrastRatio(a, b) {
+  const la = relLuminance(a);
+  const lb = relLuminance(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
 // Saturation/brightness-weighted hue histogram -> vivid dominant colour, [r,g,b].
 export function dominantColor(rgba, fallback = [255, 176, 0]) {
   const BINS = 24;
@@ -59,6 +73,26 @@ export function dominantColor(rgba, fallback = [255, 176, 0]) {
   return rgb.map((c) => Math.max(0, Math.min(255, Math.round(c * k))));
 }
 
+// Compute vivid ribbon accent + album-harmonized dark high-contrast text color.
+export function vinylPalette(rgba, fallback = [242, 92, 80]) {
+  let accent = dominantColor(rgba, fallback);
+  const mx = Math.max(...accent);
+  if (mx < 205) {
+    const lift = 205 / Math.max(mx, 1);
+    accent = accent.map((c) => Math.min(255, Math.round(c * lift)));
+  }
+  // Ensure ribbon stays bright enough so dark ink has crisp readability
+  if (relLuminance(accent) < 0.22) {
+    accent = accent.map((c) => Math.min(255, Math.round(c + (255 - c) * 0.28)));
+  }
+  let text = accent.map((c) => Math.round(c * 0.22));
+  for (let step = 0; step < 12 && contrastRatio(accent, text) < 5.0; step++) {
+    text = text.map((c) => Math.max(0, Math.floor(c * 0.72)));
+  }
+  if (contrastRatio(accent, text) < 5.0) text = [14, 12, 16];
+  return { accent, text };
+}
+
 // RGBA strip (w*h*4) -> 1-bit packed bytes, MSB = leftmost column, ink where alpha >= 110.
 export function packRing1bpp(rgba, w = RING_W, h = RING_H) {
   const out = new Uint8Array((w / 8) * h);
@@ -70,8 +104,19 @@ export function packRing1bpp(rgba, w = RING_W, h = RING_H) {
   return out;
 }
 
+export function formatRingLabel(title, artist) {
+  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim().toUpperCase();
+  const t = clean(title);
+  const a = clean(artist);
+  const core = [t, a].filter(Boolean).join(' • ') || 'NOW PLAYING';
+  if (core !== 'NOW PLAYING' && core.length <= 28) {
+    return `${core} • NOW PLAYING`;
+  }
+  return core;
+}
+
 // How to lay text (measured width in strip px, after stretch) onto the ring so it wraps seamlessly.
-export function planRing(textW, gap = 44, ringW = RING_W) {
+export function planRing(textW, gap = 36, ringW = RING_W) {
   if (textW + gap <= ringW) {
     const count = Math.max(1, Math.floor(ringW / (textW + gap)));
     return { count, unitW: ringW / count, scale: 1, truncate: false };
@@ -82,7 +127,7 @@ export function planRing(textW, gap = 44, ringW = RING_W) {
 }
 
 // ---------------- DOM helpers (browser only) ----------------
-const STRETCH = 1.5;   // strip columns are ~0.67 px wide on screen, so widen glyphs to look natural
+const STRETCH = 1.38;   // widen glyphs slightly so circular wrap reads crisply on 240x240
 
 export function renderRingBitmap(text) {
   const c = document.createElement('canvas');
@@ -91,23 +136,26 @@ export function renderRingBitmap(text) {
   ctx.clearRect(0, 0, RING_W, RING_H);
   ctx.fillStyle = '#fff';
   ctx.textBaseline = 'middle';
-  ctx.font = '700 12px system-ui, "Noto Sans", "Segoe UI", sans-serif';
+  ctx.font = '600 14.5px "Plus Jakarta Sans", "DM Sans", system-ui, "Noto Sans", sans-serif';
+  const sep = '  •  ';
   const measure = (t) => ctx.measureText(t).width * STRETCH;
-  let t = text || '';
-  let plan = planRing(measure(t));
+  const measureUnit = (t) => measure(`${t}${sep}`);
+  let t = (text || 'NOW PLAYING').trim();
+  let plan = planRing(measureUnit(t), 20);
   if (plan.truncate) {
-    const maxW = (RING_W - 44) / 0.6;
-    while (t.length > 1 && measure(t + '…') > maxW) t = t.slice(0, -1);
+    const maxW = (RING_W - 20) / 0.6;
+    while (t.length > 1 && measureUnit(t + '…') > maxW) t = t.slice(0, -1);
     t += '…';
-    plan = { count: 1, unitW: RING_W, scale: Math.min(1, (RING_W - 44) / measure(t)), truncate: false };
+    plan = { count: 1, unitW: RING_W, scale: Math.min(1, (RING_W - 20) / measureUnit(t)), truncate: false };
   }
-  const w = measure(t) * plan.scale;
+  const full = `${t}${sep}`;
+  const w = measure(full) * plan.scale;
   for (let i = 0; i < plan.count; i++) {
     const x = i * plan.unitW + (plan.unitW - w) / 2;
     ctx.save();
     ctx.translate(x, RING_H / 2 + 0.5);
     ctx.scale(STRETCH * plan.scale, 1);
-    ctx.fillText(t, 0, 0);
+    ctx.fillText(full, 0, 0);
     ctx.restore();
   }
   const data = ctx.getImageData(0, 0, RING_W, RING_H).data;

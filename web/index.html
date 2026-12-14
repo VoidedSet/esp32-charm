@@ -3,197 +3,282 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Charm Companion — ESP32-C3 Round Display</title>
+  <meta name="theme-color" content="#050507">
+  <title>charm</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
-  <div class="shell">
-    <header class="topbar">
-      <div class="brand">
-        <span class="dot" id="connDot"></span>
-        <div>
-          <h1>Charm Companion</h1>
-          <p class="sub" id="connText">Disconnected · Preview mode</p>
-        </div>
+  <div class="ambient" aria-hidden="true">
+    <span class="orb orb-a" id="orbA"></span>
+    <span class="orb orb-b" id="orbB"></span>
+    <span class="orb orb-c" id="orbC"></span>
+  </div>
+
+  <header class="topbar">
+    <div class="brand-group">
+      <span class="wordmark">charm</span>
+      <button type="button" class="pill subtle hidden" id="btnMusicPerm">
+        <span class="mini-dot" id="musicDot"></span>
+        <span id="musicPermLabel">Music Sync</span>
+      </button>
+    </div>
+
+    <div class="top-actions">
+      <button type="button" class="pill subtle hidden" id="btnDevToggle">Dev Studio</button>
+      <button type="button" class="pill subtle" id="btnShuffle" aria-label="Shuffle custom colors">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M13.5 3.5H17v3.5M17 3.5l-4.2 4.2M3 6h3.2l7.6 8H17m-3.5 2.5H17V13m-14 1h3.2l2.1-2.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>Shuffle</span>
+      </button>
+      <button type="button" class="pill primary" id="btnConnect">
+        <span class="conn-dot" id="connDot"></span>
+        <span id="btnConnectLabel">Connect</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="stage" id="stage">
+    <div class="hero-stage" id="heroStage">
+      <svg class="leader-svg" id="leaderSvg" aria-hidden="true">
+        <line class="leader-line" id="lineEye" x1="0" y1="0" x2="0" y2="0"></line>
+        <circle class="leader-dot" id="dotEye" cx="0" cy="0" r="2.5"></circle>
+        <line class="leader-line" id="linePupil" x1="0" y1="0" x2="0" y2="0"></line>
+        <circle class="leader-dot" id="dotPupil" cx="0" cy="0" r="2.5"></circle>
+      </svg>
+
+      <div class="blob-frame" id="blobFrame">
+        <canvas id="heroBlob" aria-label="Interactive 3D charm preview. Move pointer or tap to wake."></canvas>
       </div>
-      <div class="top-actions">
+
+      <button type="button" class="mini-blob" id="mini0" aria-label="Preview dot pupils">
+        <canvas width="112" height="112" aria-hidden="true"></canvas>
+      </button>
+      <button type="button" class="mini-blob" id="mini1" aria-label="Preview cat pupils">
+        <canvas width="112" height="112" aria-hidden="true"></canvas>
+      </button>
+      <button type="button" class="mini-blob" id="mini2" aria-label="Preview acorn pupils">
+        <canvas width="112" height="112" aria-hidden="true"></canvas>
+      </button>
+
+      <button type="button" class="callout callout-eye" id="calloutEye" popovertarget="eyePopover">
+        <span class="callout-swatch" id="swatchEye"></span>
+        <span class="callout-text">
+          <strong id="lblEyeName">tangerine</strong>
+          <span>eye color</span>
+        </span>
+      </button>
+
+      <button type="button" class="callout callout-pupil" id="calloutPupil" popovertarget="pupilPopover">
+        <span class="callout-icon" id="iconPupil" aria-hidden="true">
+          <svg viewBox="0 0 36 24"><circle cx="10" cy="12" r="7" fill="rgba(255,255,255,0.22)"/><circle cx="10" cy="12" r="4" fill="currentColor"/><circle cx="26" cy="12" r="7" fill="rgba(255,255,255,0.22)"/><circle cx="26" cy="12" r="4" fill="currentColor"/></svg>
+        </span>
+        <span class="callout-text">
+          <strong id="lblPupilName">moss</strong>
+          <span id="lblShapeName">circle</span>
+        </span>
+      </button>
+    </div>
+
+    <p class="stage-hint" id="stageHint">Move around or tap to poke</p>
+  </main>
+
+  <!-- Outer Eye Color Picker Popover -->
+  <div id="eyePopover" class="picker-popover" popover>
+    <div class="pop-head">
+      <div>
+        <h3>Eye Color</h3>
+        <p class="pop-sub" id="popEyeName">tangerine</p>
+      </div>
+      <button type="button" class="pop-close" id="closeEyePop" aria-label="Close eye color picker">×</button>
+    </div>
+    <div class="sv-wrap">
+      <canvas class="sv-canvas" id="svBody" width="240" height="156"></canvas>
+      <span class="sv-knob" id="knobBody"></span>
+    </div>
+    <label class="hue-label">
+      <span>Hue</span>
+      <input type="range" class="hue-slider" id="hueBody" min="0" max="360" value="36">
+    </label>
+    <div class="hex-row">
+      <span class="hex-preview" id="prevBody"></span>
+      <input type="text" class="hex-input" id="hexBody" maxlength="7" spellcheck="false" aria-label="Eye color hex code">
+    </div>
+  </div>
+
+  <!-- Pupil Color & Shape Picker Popover -->
+  <div id="pupilPopover" class="picker-popover" popover>
+    <div class="pop-head">
+      <div>
+        <h3>Pupils</h3>
+        <p class="pop-sub" id="popPupilName">moss · circle</p>
+      </div>
+      <button type="button" class="pop-close" id="closePupilPop" aria-label="Close pupil picker">×</button>
+    </div>
+
+    <div class="shape-grid" id="shapeGrid" role="group" aria-label="Pupil shape">
+      <button type="button" class="shape-btn" data-shape="0">
+        <svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="9.5" fill="rgba(255,255,255,0.16)"/><circle cx="16" cy="14" r="2.2" fill="currentColor"/></svg>
+        <span>dot</span>
+      </button>
+      <button type="button" class="shape-btn" data-shape="1">
+        <svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="9.5" fill="rgba(255,255,255,0.16)"/><circle cx="15" cy="14" r="4.8" fill="currentColor"/></svg>
+        <span>circle</span>
+      </button>
+      <button type="button" class="shape-btn" data-shape="2">
+        <svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="9.5" fill="rgba(255,255,255,0.16)"/><ellipse cx="15" cy="14" rx="2.4" ry="6.2" transform="rotate(8 15 14)" fill="currentColor"/></svg>
+        <span>cat</span>
+      </button>
+      <button type="button" class="shape-btn" data-shape="3">
+        <svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="9.5" fill="rgba(255,255,255,0.16)"/><ellipse cx="14.5" cy="15.2" rx="4.6" ry="6.8" fill="currentColor"/></svg>
+        <span>acorn</span>
+      </button>
+    </div>
+
+    <div class="pupil-mode-row">
+      <label class="switch-row">
+        <input type="checkbox" id="chkLinkPupils" checked>
+        <span>Match both pupils</span>
+      </label>
+      <div class="lr-tabs hidden" id="pupilSideTabs">
+        <button type="button" class="lr-btn active" data-side="left">Left</button>
+        <button type="button" class="lr-btn" data-side="right">Right</button>
+      </div>
+    </div>
+
+    <div class="sv-wrap">
+      <canvas class="sv-canvas" id="svPupil" width="240" height="156"></canvas>
+      <span class="sv-knob" id="knobPupil"></span>
+    </div>
+    <label class="hue-label">
+      <span>Hue</span>
+      <input type="range" class="hue-slider" id="huePupil" min="0" max="360" value="50">
+    </label>
+    <div class="hex-row">
+      <span class="hex-preview" id="prevPupil"></span>
+      <input type="text" class="hex-input" id="hexPupil" maxlength="7" spellcheck="false" aria-label="Pupil color hex code">
+    </div>
+  </div>
+
+  <!-- Dev Studio Drawer (only mounted/shown with ?dev=1 or #dev) -->
+  <aside id="devDrawer" class="dev-drawer hidden" aria-label="Developer Studio">
+    <div class="dev-head">
+      <div>
+        <h2>Dev Studio</h2>
+        <p class="dev-sub" id="fwInfo">240×240 Hardware Simulator · ?dev=1</p>
+      </div>
+      <div class="dev-head-actions">
         <span class="badge" id="modeBadge">Idle Pet</span>
-        <button class="btn primary" id="btnConnect">Connect Charm</button>
+        <button type="button" class="pill subtle" id="btnCloseDev">Hide</button>
       </div>
-    </header>
+    </div>
 
     <div class="progress-wrap hidden" id="progressWrap">
       <div class="progress-bar" id="progressBar"></div>
       <span class="progress-label" id="progressLabel">Syncing...</span>
     </div>
 
-    <main class="grid">
-      <!-- Live 240x240 Round Simulator -->
-      <section class="card preview-card">
-        <div class="bezel">
-          <canvas id="previewCanvas" width="240" height="240"></canvas>
-        </div>
-        <div class="preview-meta">
-          <span id="fwInfo">Simulator · 240×240 GC9A01</span>
-          <div class="preview-toggles">
-            <button class="chip active" data-preview="auto" id="pvAuto">Follow State</button>
-            <button class="chip" data-preview="idle" id="pvIdle">Eyes</button>
-            <button class="chip" data-preview="vinyl" id="pvVinyl">Vinyl</button>
+    <div class="dev-grid">
+      <section class="dev-card">
+        <div class="dev-card-head">
+          <h3>240×240 GC9A01 Preview</h3>
+          <div class="chip-row">
+            <button type="button" class="chip active" data-preview="auto" id="pvAuto">Follow</button>
+            <button type="button" class="chip" data-preview="idle" id="pvIdle">Eyes</button>
+            <button type="button" class="chip" data-preview="vinyl" id="pvVinyl">Vinyl</button>
           </div>
         </div>
-        <div class="quick-row">
-          <button class="btn ghost" id="btnWake">Poke / Wake</button>
-          <button class="btn ghost" id="btnReset">Reset Defaults</button>
+        <div class="sim-bezel">
+          <canvas id="previewCanvas" width="240" height="240"></canvas>
+        </div>
+        <div class="dev-actions">
+          <button type="button" class="btn-dev" id="btnWake">Poke / Wake</button>
+          <button type="button" class="btn-dev" id="btnReroll">Hardware Reroll</button>
+          <button type="button" class="btn-dev" id="btnReset">Reset Defaults</button>
+        </div>
+        <div class="dev-sliders">
+          <div>
+            <span class="dev-lbl">Energy</span>
+            <div class="chip-row" id="energySeg"></div>
+          </div>
+          <label class="dev-range">
+            <span class="dev-lbl">Vinyl Spin <strong id="spinVal">44°/s</strong></span>
+            <input type="range" id="rngSpin" min="16" max="160" step="2" value="44">
+          </label>
         </div>
       </section>
 
-      <!-- Idle Pet Customizer -->
-      <section class="card">
-        <div class="card-head">
-          <h2>Idle Pet Eyes (100 Colorways × 4 Shapes)</h2>
-          <div class="btn-row">
-            <button class="btn ghost small" id="btnReroll">Roll Random Seed</button>
+      <section class="dev-card">
+        <div class="dev-card-head">
+          <h3>Vinyl Test Bench</h3>
+          <div class="chip-row" id="sourceTabs">
+            <button type="button" class="chip active" data-src="manual">Manual / Local</button>
+            <button type="button" class="chip" data-src="spotify">Spotify (PKCE)</button>
           </div>
         </div>
 
-        <div class="cw-bar">
-          <label class="field-label">Colorways <span id="cwInfo">tangerine · circle</span></label>
-          <input type="text" id="txtCwSearch" placeholder="Filter 100 colorways...">
+        <div id="paneManual" class="dev-stack">
+          <div class="row2">
+            <label class="dev-field"><span>Track Title</span><input type="text" id="txtTitle" value="Water"></label>
+            <label class="dev-field"><span>Artist</span><input type="text" id="txtArtist" value="Tyla"></label>
+          </div>
+          <div class="cover-bench">
+            <canvas id="coverThumb" width="120" height="120"></canvas>
+            <div class="dev-stack">
+              <div class="chip-row">
+                <label class="btn-dev file-btn">Upload Cover<input type="file" id="fileCover" accept="image/*" hidden></label>
+                <button type="button" class="btn-dev" id="btnGenCover">Sample Art</button>
+                <button type="button" class="btn-dev" id="btnClearCover">Clear</button>
+              </div>
+              <div class="color-row">
+                <label class="mini-pick"><span>Ribbon</span><input type="color" id="colAccent" value="#f25c50"></label>
+                <label class="mini-pick"><span>Text Ink</span><input type="color" id="colTextInk" value="#321012"></label>
+                <button type="button" class="btn-dev" id="btnAutoAccent">Auto Palette</button>
+              </div>
+            </div>
+          </div>
+          <canvas id="ringThumb" width="512" height="24"></canvas>
+          <div class="chip-row">
+            <button type="button" class="btn-dev primary" id="btnPlayToggle">Play on Charm</button>
+            <button type="button" class="btn-dev" id="btnSyncTrack">Sync Artwork &amp; Ring</button>
+          </div>
         </div>
-        <div class="swatches" id="colorwayGrid"></div>
 
-        <div class="color-pickers">
-          <label class="picker">
-            <span>Eye Body</span>
-            <input type="color" id="colBody">
+        <div id="paneSpotify" class="dev-stack hidden">
+          <label class="dev-field">
+            <span>Redirect URI (add to Spotify Dashboard)</span>
+            <div class="copy-row">
+              <input type="text" id="txtRedirect" readonly>
+              <button type="button" class="btn-dev" id="btnCopyRedirect">Copy</button>
+            </div>
           </label>
-          <label class="picker">
-            <span>Left Pupil</span>
-            <input type="color" id="colPupL">
+          <label class="dev-field">
+            <span>Spotify Client ID</span>
+            <input type="text" id="txtClientId" placeholder="Paste Spotify Client ID">
           </label>
-          <label class="picker">
-            <span>Right Pupil</span>
-            <input type="color" id="colPupR">
-          </label>
-          <label class="check">
-            <input type="checkbox" id="chkLinkPupils" checked>
-            <span>Link pupils</span>
-          </label>
+          <div class="chip-row">
+            <button type="button" class="btn-dev primary" id="btnSpotifyAuth">Connect Spotify</button>
+            <button type="button" class="btn-dev hidden" id="btnSpotifyLogout">Disconnect</button>
+          </div>
+          <p class="spotify-status" id="spotifyStatus"></p>
         </div>
+      </section>
 
-        <label class="field-label">Pupil Shape</label>
-        <div class="segmented" id="shapeSeg"></div>
-
-        <div class="expr-head">
-          <label class="field-label">Expressions (50)</label>
-          <label class="check">
+      <section class="dev-card dev-wide">
+        <div class="dev-card-head">
+          <h3>Expressions (50) &amp; Rare FX (20)</h3>
+          <label class="switch-row">
             <input type="checkbox" id="chkLockExpr">
-            <span>Lock selected</span>
+            <span>Lock selected expression</span>
           </label>
         </div>
         <div class="expr-grid" id="exprGrid"></div>
-
-        <label class="field-label">Rare Special FX (20)</label>
         <div class="fx-grid" id="fxGrid"></div>
-
-        <div class="sliders">
-          <div>
-            <label class="field-label">Energy</label>
-            <div class="segmented" id="energySeg"></div>
-          </div>
-          <div>
-            <label class="field-label">Vinyl Spin <span id="spinVal">120°/s</span></label>
-            <input type="range" id="rngSpin" min="20" max="240" step="4" value="120">
-          </div>
-        </div>
-      </section>
-
-      <!-- Vinyl Now-Playing Bridge -->
-      <section class="card bridge-card">
-        <div class="card-head">
-          <h2>Vinyl Now-Playing Bridge</h2>
-          <div class="tabs" id="sourceTabs">
-            <button class="chip active" data-src="manual">Manual / Local</button>
-            <button class="chip" data-src="spotify">Spotify (PKCE)</button>
-          </div>
-        </div>
-
-        <div id="paneManual" class="pane">
-          <div class="row2">
-            <label class="field">
-              <span>Track Title</span>
-              <input type="text" id="txtTitle" value="Midnight Drive" maxlength="80">
-            </label>
-            <label class="field">
-              <span>Artist</span>
-              <input type="text" id="txtArtist" value="Starboy Synth" maxlength="80">
-            </label>
-          </div>
-
-          <div class="cover-row">
-            <canvas id="coverThumb" width="120" height="120"></canvas>
-            <div class="cover-controls">
-              <div class="btn-row">
-                <label class="btn ghost file-btn">
-                  Upload Cover
-                  <input type="file" id="fileCover" accept="image/*" hidden>
-                </label>
-                <button class="btn ghost" id="btnGenCover">Sample Art</button>
-                <button class="btn ghost" id="btnClearCover">Clear Art</button>
-              </div>
-              <div class="accent-row">
-                <label class="picker">
-                  <span>Dominant Accent</span>
-                  <input type="color" id="colAccent" value="#ffb000">
-                </label>
-                <button class="btn ghost small" id="btnAutoAccent">Auto</button>
-              </div>
-            </div>
-          </div>
-
-          <div class="ring-preview-wrap">
-            <span class="hint">Perimeter Text Strip (1024×16 1-bit)</span>
-            <canvas id="ringThumb" width="512" height="16"></canvas>
-          </div>
-
-          <div class="btn-row play-actions">
-            <button class="btn primary" id="btnPlayToggle">Play on Charm</button>
-            <button class="btn ghost" id="btnSyncTrack">Push Art &amp; Text</button>
-          </div>
-        </div>
-
-        <div id="paneSpotify" class="pane hidden">
-          <p class="hint">
-            Create a free app in the Spotify Developer Dashboard, add the Redirect URI below, and paste your Client ID.
-          </p>
-          <label class="field">
-            <span>Redirect URI (copy into Spotify Dashboard)</span>
-            <div class="copy-row">
-              <input type="text" id="txtRedirect" readonly>
-              <button class="btn ghost small" id="btnCopyRedirect">Copy</button>
-            </div>
-          </label>
-          <label class="field">
-            <span>Spotify Client ID</span>
-            <input type="text" id="txtClientId" placeholder="32-character Spotify Client ID">
-          </label>
-          <div class="btn-row">
-            <button class="btn primary" id="btnSpotifyAuth">Connect Spotify</button>
-            <button class="btn ghost hidden" id="btnSpotifyLogout">Disconnect</button>
-          </div>
-          <p class="spotify-status" id="spotifyStatus">Not connected to Spotify.</p>
-        </div>
-
         <div class="log-box" id="logBox" aria-live="polite"></div>
       </section>
-    </main>
-
-    <footer class="notes">
-      <strong>Platform notes:</strong> Web Bluetooth works in Chrome/Edge on Android and desktop
-      (and Bluefy on iOS). Browsers cannot read other native music apps, so use Spotify PKCE or
-      the Manual bridge. Keep this tab open while playing—screen Wake Lock is requested automatically.
-    </footer>
-  </div>
+    </div>
+  </aside>
 
   <script type="module" src="./app.js"></script>
 </body>

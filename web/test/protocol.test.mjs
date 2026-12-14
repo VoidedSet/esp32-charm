@@ -53,6 +53,8 @@ test('config encode/decode round-trips and clamps out-of-range values', () => {
 
 test('control and data packets encode little-endian fields and chunk boundaries', () => {
   assert.deepEqual([...ctlPlayback(true, [255, 10, 20])], [OP.PLAYBACK, 1, 255, 10, 20]);
+  assert.deepEqual([...ctlPlayback(true, [255, 10, 20], [32, 12, 18])], [OP.PLAYBACK, 1, 255, 10, 20, 32, 12, 18]);
+  assert.equal(RING_BYTES, 1024 / 8 * 24);
   assert.deepEqual([...ctlPose(45, 3)], [OP.POSE, 45, 3]);
   assert.deepEqual([...ctlFx(15)], [OP.FX, 15]);
   assert.deepEqual([...ctlCommit(OP.COVER_COMMIT, COVER_BYTES, 0xabcd)], [

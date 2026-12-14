@@ -413,81 +413,70 @@ export function drawEyesPreview(g, cfg, eye, now) {
 }
 
 // 240x240 Vinyl Now-Playing simulator preview matching firmware/src/vinyl.cpp
-export function drawVinylPreview(ctx, coverCanvas, ringCanvas, accent, angleRad, ringShiftPx, sweepRad) {
+export function drawVinylPreview(ctx, coverCanvas, ringCanvas, accent, angleRad, textRgb = null) {
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, 240, 240);
 
-  for (let r = 90; r >= 62; r -= 2) {
-    const k = r - 62;
-    if (k % 9 === 8) continue;
-    ctx.beginPath();
-    ctx.arc(CX, CY, r, 0, Math.PI * 2);
-    ctx.strokeStyle = ((r * 0.9) & 1) ? '#1e1e24' : '#0e0e11';
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-  }
-
-  const drawGlare = (a0, a1, alpha) => {
-    for (const off of [0, Math.PI]) {
-      ctx.beginPath();
-      ctx.arc(CX, CY, 89, a0 - Math.PI / 2 + off, a1 - Math.PI / 2 + off);
-      ctx.arc(CX, CY, 62, a1 - Math.PI / 2 + off, a0 - Math.PI / 2 + off, true);
-      ctx.closePath();
-      ctx.fillStyle = `rgba(140,140,160,${alpha})`;
-      ctx.fill();
+  let [ar, ag, ab] = accent;
+  const mx = Math.max(ar, ag, ab);
+  if (mx < 150) {
+    if (mx === 0) [ar, ag, ab] = [210, 96, 82];
+    else {
+      const k = 150 / mx;
+      [ar, ag, ab] = [Math.min(255, Math.round(ar * k)), Math.min(255, Math.round(ag * k)), Math.min(255, Math.round(ab * k))];
     }
-  };
-  drawGlare(0.42, 0.86, 0.16);
-  drawGlare(0.50, 0.78, 0.18);
+  }
+  const [tr, tg, tb] = textRgb || [Math.round(ar * 0.2), Math.round(ag * 0.16), Math.round(ab * 0.18)];
+  const ribbonCss = `rgb(${ar},${ag},${ab})`;
+  const rimCss = `rgb(${(ar * 0.35) | 0},${(ag * 0.35) | 0},${(ab * 0.35) | 0})`;
+  const textCss = `rgb(${tr},${tg},${tb})`;
 
-  const [ar, ag, ab] = accent;
-  ctx.beginPath();
-  ctx.arc(CX, CY, 94.5, 0, Math.PI * 2);
-  ctx.strokeStyle = `rgb(${(ar * 0.55) | 0}, ${(ag * 0.55) | 0}, ${(ab * 0.55) | 0})`;
-  ctx.lineWidth = 5;
-  ctx.stroke();
+  // Outer rim + solid accent ribbon + crisp inner separator
+  ctx.fillStyle = rimCss;
+  ctx.beginPath(); ctx.arc(CX, CY, 119, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = ribbonCss;
+  ctx.beginPath(); ctx.arc(CX, CY, 118, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = rimCss;
+  ctx.beginPath(); ctx.arc(CX, CY, 84, 0, Math.PI * 2); ctx.fill();
 
-  ctx.beginPath();
-  ctx.arc(CX, CY, 94.5, sweepRad - Math.PI / 2, sweepRad + 0.9 - Math.PI / 2);
-  ctx.strokeStyle = `rgb(${(ar + (255 - ar) * 0.35) | 0}, ${(ag + (255 - ag) * 0.35) | 0}, ${(ab + (255 - ab) * 0.35) | 0})`;
-  ctx.lineWidth = 5;
-  ctx.stroke();
-
+  // Album cover disc rotating clockwise (r = 83)
   ctx.save();
   ctx.beginPath();
-  ctx.arc(CX, CY, 59, 0, Math.PI * 2);
+  ctx.arc(CX, CY, 83, 0, Math.PI * 2);
   ctx.clip();
   ctx.translate(CX, CY);
   ctx.rotate(angleRad);
   if (coverCanvas) {
-    ctx.drawImage(coverCanvas, -60, -60, 120, 120);
+    ctx.drawImage(coverCanvas, -84, -84, 168, 168);
   } else {
-    ctx.fillStyle = `rgb(${(ar * 0.5) | 0}, ${(ag * 0.5) | 0}, ${(ab * 0.5) | 0})`;
-    ctx.fillRect(-60, -60, 120, 120);
-    ctx.fillStyle = `rgb(${(ar * 0.8) | 0}, ${(ag * 0.8) | 0}, ${(ab * 0.8) | 0})`;
-    ctx.beginPath(); ctx.arc(0, 0, 36, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#eee';
-    ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, 59, -Math.PI / 2, -Math.PI / 2 + 0.5); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = `rgb(${(ar * 0.5) | 0},${(ag * 0.5) | 0},${(ab * 0.5) | 0})`;
+    ctx.fillRect(-84, -84, 168, 168);
+    ctx.fillStyle = `rgb(${(ar * 0.72) | 0},${(ag * 0.72) | 0},${(ab * 0.72) | 0})`;
+    ctx.beginPath(); ctx.arc(0, 0, 50, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = textCss;
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, 83, -Math.PI / 2, -Math.PI / 2 + 0.45); ctx.closePath(); ctx.fill();
   }
   ctx.restore();
 
-  ctx.fillStyle = '#0a0a0c';
-  ctx.beginPath(); ctx.arc(CX, CY, 7, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#aaabb4';
-  ctx.beginPath(); ctx.arc(CX, CY, 3, 0, Math.PI * 2); ctx.fill();
+  // Center spindle hole matching the ribbon accent
+  ctx.fillStyle = rimCss;
+  ctx.beginPath(); ctx.arc(CX, CY, 12, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = ribbonCss;
+  ctx.beginPath(); ctx.arc(CX, CY, 11, 0, Math.PI * 2); ctx.fill();
 
+  // Co-rotating perimeter text on the outer ribbon
   if (ringCanvas) {
     const rCtx = ringCanvas.getContext('2d');
-    const data = rCtx.getImageData(0, 0, 1024, 16).data;
-    const shift = Math.floor(ringShiftPx);
-    ctx.fillStyle = `rgb(${(235 - (255 - ar) * 0.1) | 0}, ${(235 - (255 - ag) * 0.1) | 0}, ${(235 - (255 - ab) * 0.1) | 0})`;
-    for (let v = 0; v < 16; v++) {
-      const R = 116 - v;
-      for (let u = 0; u < 1024; u += 2) {
+    const data = rCtx.getImageData(0, 0, 1024, 24).data;
+    const shift = Math.round(angleRad * (1024 / (Math.PI * 2))) & 1023;
+    ctx.fillStyle = textCss;
+    for (let v = 0; v < 24; v++) {
+      const R = 109.5 - v * 0.68;
+      for (let u = 0; u < 1024; u += 1) {
         if (data[(v * 1024 + u) * 4 + 3] < 110) continue;
         const idx = (u + shift) & 1023;
         const a = (2 * Math.PI * (idx + 0.5)) / 1024;
-        ctx.fillRect(CX + R * Math.sin(a), CY - R * Math.cos(a), 1.3, 1.3);
+        ctx.fillRect(CX + R * Math.sin(a), CY - R * Math.cos(a), 1.15, 1.15);
       }
     }
   }
