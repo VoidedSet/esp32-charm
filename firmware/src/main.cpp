@@ -60,7 +60,7 @@ enum Phase : uint8_t { P_NONE, P_OUT, P_IN };
 
 static EyeEngine eyes;
 static VinylRenderer vinyl;
-static BleLink link;
+static BleLink ble;
 static Preferences prefs;
 
 static CharmConfig cfg;
@@ -72,7 +72,7 @@ static bool haveCover = false;
 static Mode mode = M_IDLE;
 static Phase phase = P_NONE;
 static float reveal = 1.0f;
-static PlaybackMsg play = {false, 255, 176, 0, 0};
+static PlaybackMsg play = {false, 242, 92, 80, false, 48, 16, 18, 0};
 
 static uint32_t cfgDirtyAt = 0;
 static uint32_t lastLog = 0;
@@ -110,7 +110,7 @@ static void saveConfigIfDue(uint32_t now) {
 static void applyConfig() {
   eyes.setConfig(cfg);
   vinyl.setSpin(cfg.spin * 2.0f);
-  link.publishConfig(cfg);
+  ble.publishConfig(cfg);
 }
 
 // Detect how the sprite stores 16-bit words so raw writes are always right.
@@ -155,7 +155,7 @@ void setup() {
   memset(coverActive, 0, COVER_BYTES);
   logHeap("pre-ble");
 
-  if (!link.begin(cfg)) { Serial.println("ble init failed"); for (;;) delay(1000); }
+  if (!ble.begin(cfg)) { Serial.println("ble init failed"); for (;;) delay(1000); }
   logHeap("post-ble");
 
   eyes.begin(&fb, cfg, millis(), eyeSeed);
@@ -164,17 +164,17 @@ void setup() {
 }
 
 static bool wantVinyl(uint32_t now) {
-  return link.connected() && play.playing && (now - play.atMs) < PLAYBACK_TIMEOUT_MS;
+  return ble.connected() && play.playing && (now - play.atMs) < PLAYBACK_TIMEOUT_MS;
 }
 
 static void handleEvents(uint32_t now) {
-  uint32_t ev = link.takeEvents();
+  uint32_t ev = ble.takeEvents();
   if (!ev) return;
 
   if (ev & EV_CONNECT) eyes.react(R_CONNECT);
   if (ev & EV_DISCONNECT) { play.playing = false; eyes.react(R_DISCONNECT); }
   if (ev & EV_CONFIG) {
-    cfg = link.getConfig();
+    cfg = ble.getConfig();
     applyConfig();
     cfgDirtyAt = now ? now : 1;
     eyes.poke();
@@ -193,25 +193,26 @@ static void handleEvents(uint32_t now) {
     eyes.react(R_WAKE);
   }
   if (ev & EV_FX) {
-    eyes.triggerRare(link.getFx());
+    eyes.triggerRare(ble.getFx());
   }
   if (ev & EV_PLAYBACK) {
-    PlaybackMsg p = link.getPlayback();
+    PlaybackMsg p = ble.getPlayback();
     bool started = p.playing && !play.playing;
     bool stopped = !p.playing && play.playing;
     play = p; play.atMs = now;
-    vinyl.setAccent(p.r, p.g, p.b);
+    const uint8_t txt[3] = {p.tr, p.tg, p.tb};
+    vinyl.setColors(p.r, p.g, p.b, p.hasText ? txt : nullptr);
     if (started) eyes.react(R_MUSIC_START);
     if (stopped) eyes.react(R_MUSIC_STOP);
   }
-  if (ev & EV_POSE) { uint8_t id, h; link.getPose(id, h); eyes.pose(id, h * 1000UL); }
+  if (ev & EV_POSE) { uint8_t id, h; ble.getPose(id, h); eyes.pose(id, h * 1000UL); }
   if (ev & EV_WAKE) { eyes.poke(); eyes.react(R_WAKE); }
   if (ev & EV_CLEAR_COVER) { haveCover = false; vinyl.clearCover(); }
   if (ev & EV_COVER) {
-    if (link.finishCover(coverActive, !fb.swapped)) { vinyl.setCover(coverActive, true); haveCover = true; }
+    if (ble.finishCover(coverActive, !fb.swapped)) { vinyl.setCover(coverActive, true); haveCover = true; }
   }
   if (ev & EV_RING) {
-    if (link.finishRing(ringActive)) vinyl.setRing(ringActive);
+    if (ble.finishRing(ringActive)) vinyl.setRing(ringActive);
   }
 }
 
@@ -226,7 +227,7 @@ static void updateMode(uint32_t now, float dt) {
       reveal = 0;
       mode = wantV ? M_VINYL : M_IDLE;
       phase = P_IN;
-      link.notify(ST_MODE, mode);
+      ble.notify(ST_MODE, mode);
       Serial.printf("mode -> %s\n", mode == M_VINYL ? "vinyl" : "idle");
     }
   } else if (phase == P_IN) {
@@ -242,7 +243,7 @@ void loop() {
   prev = t0;
   if (dt > 0.1f) dt = 0.1f;
 
-  link.service();
+  ble.service();
   handleEvents(t0);
   saveConfigIfDue(t0);
   updateMode(t0, dt);

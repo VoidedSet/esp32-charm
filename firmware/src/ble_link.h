@@ -2,7 +2,13 @@
 #include <Arduino.h>
 #include "config.h"
 
-struct PlaybackMsg { bool playing; uint8_t r, g, b; uint32_t atMs; };
+struct PlaybackMsg {
+  bool playing;
+  uint8_t r, g, b;
+  bool hasText;
+  uint8_t tr, tg, tb;
+  uint32_t atMs;
+};
 
 enum : uint32_t {
   EV_CONNECT = 1 << 0, EV_DISCONNECT = 1 << 1, EV_CONFIG = 1 << 2, EV_PLAYBACK = 1 << 3,
@@ -48,7 +54,7 @@ class BleLink {
   volatile bool needAdvertise_ = false;
   volatile uint32_t events_ = 0;
   CharmConfig cfg_ = {};
-  PlaybackMsg play_ = {false, 255, 176, 0, 0};
+  PlaybackMsg play_ = {false, 255, 176, 0, false, 40, 24, 18, 0};
   uint8_t poseId_ = 0, poseHold_ = 0, fxId_ = 0;
   // staging state
   volatile bool coverRx_ = false, ringRx_ = false;         // between BEGIN and COMMIT

@@ -15,7 +15,7 @@ Device name: `Charm`. Advertises the service UUID below (Web Bluetooth filters o
 
 ## INFO (read, 8 bytes)
 `[protoVer, fwMajor, fwMinor, coverSize, ringW lo, ringW hi, ringH, reserved]`
-→ v1: `1, 1, 0, 120, 0x00, 0x04 (=1024), 16, 0`.
+→ v1: `1, 1, 0, 120, 0x00, 0x04 (=1024), 24, 0`.
 
 ## CONFIG (16 bytes, persisted in NVS after 2 s)
 | idx | field |
@@ -33,7 +33,7 @@ Device name: `Charm`. Advertises the service UUID below (Web Bluetooth filters o
 ## CONTROL opcodes (write with response)
 | op | payload | meaning |
 |---|---|---|
-| 0x01 | state(0/1), r, g, b | PLAYBACK. Also heartbeat: resend every ≤10 s while playing (device reverts to Idle after 45 s of silence) |
+| 0x01 | state(0/1), r, g, b [, tr, tg, tb] | PLAYBACK. Optional `tr, tg, tb` sets ribbon text ink. Resend every ≤10 s while playing (device reverts to Idle after 45 s of silence) |
 | 0x02 | expr, holdSec | POSE: show expression temporarily |
 | 0x03 | – | WAKE / poke |
 | 0x04 | rareIdx (0..19) | FX: trigger one of the 20 rare animations |
@@ -50,7 +50,7 @@ Device name: `Charm`. Advertises the service UUID below (Web Bluetooth filters o
 offset, chunks are sequential. Chunk payload ≤ MTU-6 (web app uses 160, halves on error).
 
 - **Cover**: 120×120 RGB565, **big-endian** (high byte first), row-major, 28 800 B.
-- **Ring**: 1024×16, 1 bit/pixel, row-major, 128 B/row, MSB = leftmost column, 1 = ink,
+- **Ring**: 1024×24, 1 bit/pixel, row-major, 128 B/row (3,072 B), MSB = leftmost column, 1 = ink,
   row 0 = outer (top of glyphs), column 0 = 12 o'clock, increasing clockwise. Seamless wrap.
 
 Fletcher-16: `s1=(s1+b)%255; s2=(s2+s1)%255; return s2<<8|s1`.

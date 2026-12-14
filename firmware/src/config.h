@@ -27,7 +27,7 @@ constexpr int CX = 120, CY = 120;
 constexpr int COVER_SIZE  = 120;                           // px, square
 constexpr int COVER_BYTES = COVER_SIZE * COVER_SIZE * 2;   // RGB565 big-endian
 constexpr int RING_W      = 1024;                          // columns around 360 deg
-constexpr int RING_H      = 16;                            // radial rows
+constexpr int RING_H      = 24;                            // radial rows
 constexpr int RING_STRIDE = RING_W / 8;                    // bytes per row
 constexpr int RING_BYTES  = RING_STRIDE * RING_H;
 
@@ -51,7 +51,7 @@ inline CharmConfig defaultConfig() {
   c.body[0] = 0xF9; c.body[1] = 0x9F; c.body[2] = 0x05; // tangerine
   c.pupL[0] = 0x6E; c.pupL[1] = 0x61; c.pupL[2] = 0x23;
   c.pupR[0] = 0x6E; c.pupR[1] = 0x61; c.pupR[2] = 0x23;
-  c.expr = 255; c.energy = 1; c.spin = 60;              // 120 deg/s
+  c.expr = 255; c.energy = 1; c.spin = 22;              // 44 deg/s
   return c;
 }
 

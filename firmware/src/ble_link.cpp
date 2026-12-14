@@ -139,7 +139,15 @@ void BleLink::onControlWrite(const uint8_t* d, size_t n) {
     case OP_PLAYBACK:
       if (n >= 5) {
         portENTER_CRITICAL(&g_mux);
-        play_ = {d[1] != 0, d[2], d[3], d[4], millis()};
+        play_ = {
+          d[1] != 0,
+          d[2], d[3], d[4],
+          n >= 8,
+          (uint8_t)(n >= 8 ? d[5] : 0),
+          (uint8_t)(n >= 8 ? d[6] : 0),
+          (uint8_t)(n >= 8 ? d[7] : 0),
+          millis()
+        };
         events_ |= EV_PLAYBACK;
         portEXIT_CRITICAL(&g_mux);
       }
