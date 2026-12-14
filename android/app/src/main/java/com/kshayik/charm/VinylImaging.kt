@@ -171,18 +171,19 @@ object VinylImaging {
         val canvas = Canvas(bmp)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 14.5f
+            textSize = 20f
+            letterSpacing = 0.09f
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
             textAlign = Paint.Align.LEFT
         }
 
-        val stretch = 1.38f
-        val sep = "  •  "
+        val stretch = 1.18f
+        val sep = "   •   "
         var label = text.ifBlank { "NOW PLAYING" }.trim()
         fun measureUnit(s: String): Float = paint.measureText("$s$sep") * stretch
 
         var unitW = measureUnit(label)
-        val gap = 20f
+        val gap = 12f
         var count = 1
         var scale = 1f
         if (unitW + gap <= CharmProtocol.RING_W) {

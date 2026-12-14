@@ -3,12 +3,12 @@
 
 namespace {
 constexpr int R_OUTER      = 119;  // 1px outer dark rim
-constexpr int R_RIBBON_IN  = 84;   // 1px crisp inner rim separating ribbon & album cover
-constexpr int R_COVER      = 83;   // album cover disc radius
-constexpr int R_HOLE_RIM   = 12;   // 1px crisp rim around center hole
-constexpr int R_HOLE       = 11;   // center spindle hole matching ribbon color
-constexpr float R_TEXT_OUT = 109.5f;
-constexpr float R_TEXT_STEP = 0.68f;
+constexpr int R_RIBBON_IN  = 90;   // 1px crisp inner rim (28px ribbon)
+constexpr int R_COVER      = 89;   // larger album cover disc radius
+constexpr int R_HOLE_RIM   = 8;    // 1px crisp rim around center hole
+constexpr int R_HOLE       = 7;    // smaller center spindle hole matching ribbon color
+constexpr float R_TEXT_OUT = 115.0f;
+constexpr float R_TEXT_STEP = 0.92f;
 constexpr float PI_F = 3.14159265f;
 
 struct Dir { int32_t x, y; };   // Q8 direction
@@ -125,7 +125,9 @@ void VinylRenderer::drawRing() {
   if (!ring_) return;
   const int shift = ((int)lroundf(angle_ * (RING_W / (2.0f * PI_F)))) & (RING_W - 1);
   for (int v = 0; v < RING_H; v++) {
-    const int32_t R_q4 = (int32_t)lroundf((R_TEXT_OUT - v * R_TEXT_STEP) * 16.0f);
+    const float rOuter = R_TEXT_OUT - v * R_TEXT_STEP;
+    const int32_t R_q4a = (int32_t)lroundf(rOuter * 16.0f);
+    const int32_t R_q4b = (int32_t)lroundf((rOuter - R_TEXT_STEP * 0.5f) * 16.0f);
     const uint8_t* row = ring_ + v * RING_STRIDE;
     for (int bx = 0; bx < RING_STRIDE; bx++) {
       const uint8_t byte = row[bx];
@@ -133,9 +135,9 @@ void VinylRenderer::drawRing() {
       for (int bit = 0; bit < 8; bit++) {
         if (!(byte & (0x80 >> bit))) continue;
         const int u = (bx * 8 + bit + shift) & (RING_W - 1);
-        const int x = CX + ((R_q4 * (int32_t)trig_[u] + 131072) >> 18);
-        const int y = CY + ((R_q4 * (int32_t)trig_[RING_W + u] + 131072) >> 18);
-        fb_->put(x, y, palText_);
+        const int32_t tx = trig_[u], ty = trig_[RING_W + u];
+        fb_->put(CX + ((R_q4a * tx + 131072) >> 18), CY + ((R_q4a * ty + 131072) >> 18), palText_);
+        fb_->put(CX + ((R_q4b * tx + 131072) >> 18), CY + ((R_q4b * ty + 131072) >> 18), palText_);
       }
     }
   }

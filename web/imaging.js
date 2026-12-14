@@ -127,7 +127,7 @@ export function planRing(textW, gap = 36, ringW = RING_W) {
 }
 
 // ---------------- DOM helpers (browser only) ----------------
-const STRETCH = 1.38;   // widen glyphs slightly so circular wrap reads crisply on 240x240
+const STRETCH = 1.18;   // slight horizontal compensation for circular arc, keeping glyphs tall & sharp
 
 export function renderRingBitmap(text) {
   const c = document.createElement('canvas');
@@ -136,24 +136,25 @@ export function renderRingBitmap(text) {
   ctx.clearRect(0, 0, RING_W, RING_H);
   ctx.fillStyle = '#fff';
   ctx.textBaseline = 'middle';
-  ctx.font = '600 14.5px "Plus Jakarta Sans", "DM Sans", system-ui, "Noto Sans", sans-serif';
-  const sep = '  •  ';
+  ctx.font = '700 20px "Plus Jakarta Sans", "DM Sans", system-ui, "Noto Sans", sans-serif';
+  if ('letterSpacing' in ctx) ctx.letterSpacing = '1.8px';
+  const sep = '   •   ';
   const measure = (t) => ctx.measureText(t).width * STRETCH;
   const measureUnit = (t) => measure(`${t}${sep}`);
   let t = (text || 'NOW PLAYING').trim();
-  let plan = planRing(measureUnit(t), 20);
+  let plan = planRing(measureUnit(t), 12);
   if (plan.truncate) {
-    const maxW = (RING_W - 20) / 0.6;
+    const maxW = (RING_W - 12) / 0.6;
     while (t.length > 1 && measureUnit(t + '…') > maxW) t = t.slice(0, -1);
     t += '…';
-    plan = { count: 1, unitW: RING_W, scale: Math.min(1, (RING_W - 20) / measureUnit(t)), truncate: false };
+    plan = { count: 1, unitW: RING_W, scale: Math.min(1, (RING_W - 12) / measureUnit(t)), truncate: false };
   }
   const full = `${t}${sep}`;
   const w = measure(full) * plan.scale;
   for (let i = 0; i < plan.count; i++) {
     const x = i * plan.unitW + (plan.unitW - w) / 2;
     ctx.save();
-    ctx.translate(x, RING_H / 2 + 0.5);
+    ctx.translate(x, RING_H / 2 + 1);
     ctx.scale(STRETCH * plan.scale, 1);
     ctx.fillText(full, 0, 0);
     ctx.restore();

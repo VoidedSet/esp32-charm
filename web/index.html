@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./styles.css?v=3">
 </head>
 <body>
   <div class="ambient" aria-hidden="true">
@@ -52,13 +52,13 @@
         <canvas id="heroBlob" aria-label="Interactive 3D charm preview. Move pointer or tap to wake."></canvas>
       </div>
 
-      <button type="button" class="mini-blob" id="mini0" aria-label="Preview dot pupils">
+      <button type="button" class="mini-blob" id="mini0" aria-label="Switch pupil shape">
         <canvas width="112" height="112" aria-hidden="true"></canvas>
       </button>
-      <button type="button" class="mini-blob" id="mini1" aria-label="Preview cat pupils">
+      <button type="button" class="mini-blob" id="mini1" aria-label="Switch pupil shape">
         <canvas width="112" height="112" aria-hidden="true"></canvas>
       </button>
-      <button type="button" class="mini-blob" id="mini2" aria-label="Preview acorn pupils">
+      <button type="button" class="mini-blob" id="mini2" aria-label="Switch pupil shape">
         <canvas width="112" height="112" aria-hidden="true"></canvas>
       </button>
 
@@ -66,22 +66,18 @@
         <span class="callout-swatch" id="swatchEye"></span>
         <span class="callout-text">
           <strong id="lblEyeName">tangerine</strong>
-          <span>eye color</span>
+          <span>eye</span>
         </span>
       </button>
 
       <button type="button" class="callout callout-pupil" id="calloutPupil" popovertarget="pupilPopover">
-        <span class="callout-icon" id="iconPupil" aria-hidden="true">
-          <svg viewBox="0 0 36 24"><circle cx="10" cy="12" r="7" fill="rgba(255,255,255,0.22)"/><circle cx="10" cy="12" r="4" fill="currentColor"/><circle cx="26" cy="12" r="7" fill="rgba(255,255,255,0.22)"/><circle cx="26" cy="12" r="4" fill="currentColor"/></svg>
-        </span>
+        <span class="callout-swatch" id="swatchPupil"></span>
         <span class="callout-text">
           <strong id="lblPupilName">moss</strong>
-          <span id="lblShapeName">circle</span>
+          <span>pupil</span>
         </span>
       </button>
     </div>
-
-    <p class="stage-hint" id="stageHint">Move around or tap to poke</p>
   </main>
 
   <!-- Outer Eye Color Picker Popover -->
@@ -107,33 +103,14 @@
     </div>
   </div>
 
-  <!-- Pupil Color & Shape Picker Popover -->
+  <!-- Pupil Color Picker Popover -->
   <div id="pupilPopover" class="picker-popover" popover>
     <div class="pop-head">
       <div>
-        <h3>Pupils</h3>
-        <p class="pop-sub" id="popPupilName">moss · circle</p>
+        <h3>Pupil Color</h3>
+        <p class="pop-sub" id="popPupilName">moss</p>
       </div>
-      <button type="button" class="pop-close" id="closePupilPop" aria-label="Close pupil picker">×</button>
-    </div>
-
-    <div class="shape-grid" id="shapeGrid" role="group" aria-label="Pupil shape">
-      <button type="button" class="shape-btn" data-shape="0">
-        <svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="9.5" fill="rgba(255,255,255,0.16)"/><circle cx="16" cy="14" r="2.2" fill="currentColor"/></svg>
-        <span>dot</span>
-      </button>
-      <button type="button" class="shape-btn" data-shape="1">
-        <svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="9.5" fill="rgba(255,255,255,0.16)"/><circle cx="15" cy="14" r="4.8" fill="currentColor"/></svg>
-        <span>circle</span>
-      </button>
-      <button type="button" class="shape-btn" data-shape="2">
-        <svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="9.5" fill="rgba(255,255,255,0.16)"/><ellipse cx="15" cy="14" rx="2.4" ry="6.2" transform="rotate(8 15 14)" fill="currentColor"/></svg>
-        <span>cat</span>
-      </button>
-      <button type="button" class="shape-btn" data-shape="3">
-        <svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="9.5" fill="rgba(255,255,255,0.16)"/><ellipse cx="14.5" cy="15.2" rx="4.6" ry="6.8" fill="currentColor"/></svg>
-        <span>acorn</span>
-      </button>
+      <button type="button" class="pop-close" id="closePupilPop" aria-label="Close pupil color picker">×</button>
     </div>
 
     <div class="pupil-mode-row">
@@ -280,6 +257,6 @@
     </div>
   </aside>
 
-  <script type="module" src="./app.js"></script>
+  <script type="module" src="./app.js?v=3"></script>
 </body>
 </html>

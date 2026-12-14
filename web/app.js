@@ -225,16 +225,6 @@ const pupilPicker = makeSpectrumPicker({
   },
 });
 
-function pupilShapeSvg(shape, colCss) {
-  const shapes = [
-    `<circle cx="10" cy="12" r="7" fill="rgba(255,255,255,0.18)"/><circle cx="11.5" cy="12" r="1.9" fill="${colCss}"/><circle cx="26" cy="12" r="7" fill="rgba(255,255,255,0.18)"/><circle cx="24.5" cy="12" r="1.9" fill="${colCss}"/>`,
-    `<circle cx="10" cy="12" r="7" fill="rgba(255,255,255,0.18)"/><circle cx="11" cy="12" r="3.8" fill="${colCss}"/><circle cx="26" cy="12" r="7" fill="rgba(255,255,255,0.18)"/><circle cx="25" cy="12" r="3.8" fill="${colCss}"/>`,
-    `<circle cx="10" cy="12" r="7" fill="rgba(255,255,255,0.18)"/><ellipse cx="10.8" cy="12" rx="1.9" ry="5" transform="rotate(8 10.8 12)" fill="${colCss}"/><circle cx="26" cy="12" r="7" fill="rgba(255,255,255,0.18)"/><ellipse cx="25.2" cy="12" rx="1.9" ry="5" transform="rotate(-8 25.2 12)" fill="${colCss}"/>`,
-    `<circle cx="10" cy="12" r="7" fill="rgba(255,255,255,0.18)"/><ellipse cx="10.5" cy="13" rx="3.4" ry="5.2" fill="${colCss}"/><circle cx="26" cy="12" r="7" fill="rgba(255,255,255,0.18)"/><ellipse cx="25.5" cy="13" rx="3.4" ry="5.2" fill="${colCss}"/>`,
-  ];
-  return `<svg viewBox="0 0 36 24">${shapes[shape] || shapes[1]}</svg>`;
-}
-
 function syncUi() {
   const bodyHex = hexOf(cfg.body);
   const activePup = activePupilSide === 'left' ? cfg.pupL : cfg.pupR;
@@ -243,24 +233,25 @@ function syncUi() {
   const pupName = sameRgb(cfg.pupL, cfg.pupR)
     ? nameColor(cfg.pupL)
     : `${nameColor(cfg.pupL)} / ${nameColor(cfg.pupR)}`;
-  const shapeName = SHAPES[cfg.shape] || 'circle';
 
   $('swatchEye').style.background = bodyHex;
   $('lblEyeName').textContent = eyeName;
   $('popEyeName').textContent = `${eyeName} · ${bodyHex}`;
 
-  $('iconPupil').innerHTML = pupilShapeSvg(cfg.shape, hexOf(cfg.pupL));
+  $('swatchPupil').style.background = pupHex;
   $('lblPupilName').textContent = pupName;
-  $('lblShapeName').textContent = shapeName;
-  $('popPupilName').textContent = `${pupName} · ${shapeName}`;
+  $('popPupilName').textContent = `${pupName} · ${pupHex}`;
 
   document.documentElement.style.setProperty('--orb-c1', bodyHex);
   document.documentElement.style.setProperty('--orb-c2', pupHex);
   document.documentElement.style.setProperty('--accent', bodyHex);
 
-  for (const b of $('shapeGrid').children) {
-    b.classList.toggle('active', Number(b.dataset.shape) === cfg.shape);
-  }
+  const otherShapes = [0, 1, 2, 3].filter((s) => s !== cfg.shape);
+  miniDefs.forEach((m, idx) => {
+    m.shape = otherShapes[idx] ?? 0;
+    m.el.setAttribute('aria-label', `Switch to ${SHAPES[m.shape]} pupils`);
+  });
+
   const linked = sameRgb(cfg.pupL, cfg.pupR);
   $('chkLinkPupils').checked = linked;
   $('pupilSideTabs').classList.toggle('hidden', linked);
@@ -310,44 +301,35 @@ window.addEventListener('pointerdown', (e) => {
 function drawSphereBlob(ctx, size, yaw, pitch, blinkT, smile, pokeSquash, bodyRgb, pupLRgb, pupRRgb, shape, anchorsOut) {
   const cx = size / 2;
   const cy = size / 2;
-  const R = size * 0.485;
+  const R = size * 0.49;
 
   ctx.clearRect(0, 0, size, size);
   ctx.save();
   ctx.translate(cx, cy);
   ctx.scale(1 + pokeSquash * 0.09, 1 - pokeSquash * 0.09);
 
-  // Sphere body: pure obsidian black with subtle glass-sphere depth & rim
+  // Pure matte obsidian black sphere (no edge shading or rim glow)
   ctx.beginPath();
   ctx.arc(0, 0, R, 0, Math.PI * 2);
   ctx.fillStyle = '#000000';
   ctx.fill();
-
-  const rim = ctx.createRadialGradient(-R * 0.34, -R * 0.34, R * 0.25, 0, 0, R);
-  rim.addColorStop(0, 'rgba(255,255,255,0.05)');
-  rim.addColorStop(0.74, 'rgba(0,0,0,0)');
-  rim.addColorStop(1, 'rgba(255,255,255,0.09)');
-  ctx.fillStyle = rim;
-  ctx.fill();
-
   ctx.clip();
 
-  const yawCos = Math.cos(yaw);
   const pitchCos = Math.cos(pitch);
   const open = clamp(1 - 0.94 * blinkT, 0.06, 1);
 
   const eyeDefs = [
-    { isLeft: true,  baseLat: -0.31, pupRgb: pupLRgb },
-    { isLeft: false, baseLat:  0.31, pupRgb: pupRRgb },
+    { isLeft: true,  baseLat: -0.43, pupRgb: pupLRgb },
+    { isLeft: false, baseLat:  0.43, pupRgb: pupRRgb },
   ];
 
-  const baseRx = R * 0.335;
-  const baseRy = R * 0.405;
+  const baseRx = R * 0.305;
+  const baseRy = R * 0.385;
   const pd = PUPILS[shape] || PUPILS[1];
 
   for (const ed of eyeDefs) {
     const side = ed.isLeft ? 1 : -1;
-    const lon = ed.baseLat + yaw * 0.88;
+    const lon = ed.baseLat + yaw * 0.85;
     const lat = pitch * 0.72;
 
     // Project eye center onto unit sphere
@@ -355,7 +337,7 @@ function drawSphereBlob(ctx, size, yaw, pitch, blinkT, smile, pokeSquash, bodyRg
     const sy = Math.sin(lat);
     const sz = Math.cos(lon) * Math.cos(lat);
 
-    const ex = sx * R * 0.92;
+    const ex = sx * R * 0.96;
     const ey = sy * R * 0.88;
 
     // 3D foreshortening as eye curves around the sphere edge
@@ -369,7 +351,7 @@ function drawSphereBlob(ctx, size, yaw, pitch, blinkT, smile, pokeSquash, bodyRg
     ctx.translate(ex, ey);
     ctx.rotate(bodyTilt);
 
-    // Build outer eye path
+    // Outer eye iris
     ctx.beginPath();
     ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
     ctx.fillStyle = hexOf(bodyRgb);
@@ -411,7 +393,7 @@ function drawSphereBlob(ctx, size, yaw, pitch, blinkT, smile, pokeSquash, bodyRg
 
     if (anchorsOut) {
       if (ed.isLeft) {
-        anchorsOut.eye = { x: cx + ex - rx * 0.58, y: cy + ey - ry * 0.46 };
+        anchorsOut.eye = { x: cx + ex - rx * 0.56, y: cy + ey - ry * 0.44 };
       } else {
         anchorsOut.pupil = { x: cx + ex + ppx * 0.45, y: cy + ey + ppy * 0.45 };
       }
@@ -430,9 +412,9 @@ const heroState = {
 };
 
 const miniDefs = [
-  { el: $('mini0'), shape: 0, baseAngle: 2.85, radiusX: 0.43, radiusY: 0.38, speed: 0.22, yaw: 0, pitch: 0, blinkOffset: 900 },
-  { el: $('mini1'), shape: 2, baseAngle: 0.58, radiusX: 0.45, radiusY: 0.36, speed: 0.22, yaw: 0, pitch: 0, blinkOffset: 2100 },
-  { el: $('mini2'), shape: 3, baseAngle: 4.88, radiusX: 0.41, radiusY: 0.40, speed: 0.22, yaw: 0, pitch: 0, blinkOffset: 3400 },
+  { el: $('mini0'), shape: 0, offset: 0,               yaw: 0, pitch: 0, blinkOffset: 900 },
+  { el: $('mini1'), shape: 2, offset: Math.PI * 2 / 3, yaw: 0, pitch: 0, blinkOffset: 2100 },
+  { el: $('mini2'), shape: 3, offset: Math.PI * 4 / 3, yaw: 0, pitch: 0, blinkOffset: 3400 },
 ];
 
 miniDefs.forEach((m) => {
@@ -447,6 +429,14 @@ heroCanvas.addEventListener('click', () => {
   heroState.pokeAt = performance.now();
   if (ble.connected) ble.wake().catch((e) => log(e.message));
 });
+
+let calloutHovered = false;
+for (const el of [$('calloutEye'), $('calloutPupil')]) {
+  el.addEventListener('pointerenter', () => { calloutHovered = true; });
+  el.addEventListener('pointerleave', () => { calloutHovered = false; });
+}
+
+let calloutAngle = -2.35;
 
 const blinkCurve = (b) => (b < 80 ? (b / 80) * 0.95 : b < 200 ? (1 - (b - 80) / 120) * 0.95 : 0);
 
@@ -467,7 +457,7 @@ function updateLeaderLines(anchors) {
     const dx = tx - startPt.x;
     const dy = ty - startPt.y;
     const dist = Math.hypot(dx, dy) || 1;
-    const pad = Math.min(dist * 0.4, Math.max(r.width, r.height) * 0.56);
+    const pad = Math.min(dist * 0.42, Math.max(r.width, r.height) * 0.56);
     const x2 = tx - (dx / dist) * pad;
     const y2 = ty - (dy / dist) * pad;
 
@@ -489,6 +479,7 @@ let lastHeroT = performance.now();
 function tickHero(now) {
   const dt = Math.min(0.1, (now - lastHeroT) / 1000);
   lastHeroT = now;
+  const tSec = now / 1000;
 
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const frameRect = $('blobFrame').getBoundingClientRect();
@@ -514,6 +505,9 @@ function tickHero(now) {
     heroState.targetPitch = center ? 0 : (Math.random() * 2 - 1) * 0.24;
   }
 
+  const swayYaw = reduceMotion ? 0 : Math.sin(tSec * 0.7) * 0.055;
+  const swayPitch = reduceMotion ? 0 : Math.cos(tSec * 0.9) * 0.04;
+
   const k = 1 - Math.pow(1 - 0.16, dt * 60);
   heroState.yaw += (heroState.targetYaw - heroState.yaw) * k;
   heroState.pitch += (heroState.targetPitch - heroState.pitch) * k;
@@ -532,26 +526,34 @@ function tickHero(now) {
   const pokeSquash = pokeActive ? Math.sin(pokeElapsed * Math.PI * 3.5) * Math.exp(-pokeElapsed * 3.2) : 0;
   const smile = pokeActive ? Math.sin(Math.min(1, pokeElapsed / 1.1) * Math.PI) : 0;
 
+  let mainFloatX = 0, mainFloatY = 0;
   if (!reduceMotion) {
-    const bob = Math.sin(now * 0.0018) * 5;
-    $('blobFrame').style.transform = `translate3d(0, ${bob.toFixed(2)}px, 0)`;
+    mainFloatX = Math.sin(tSec * 0.92) * 6;
+    mainFloatY = Math.sin(tSec * 1.38) * 7;
+    const mainRot = Math.sin(tSec * 0.74) * 3.2;
+    $('blobFrame').style.transform = `translate3d(${mainFloatX.toFixed(1)}px, ${mainFloatY.toFixed(1)}px, 0) rotate(${mainRot.toFixed(2)}deg)`;
   }
 
   const anchors = {};
   drawSphereBlob(
     heroCtx, cssSize,
-    heroState.yaw, heroState.pitch, blink, smile, pokeSquash,
+    heroState.yaw + swayYaw, heroState.pitch + swayPitch, blink, smile, pokeSquash,
     cfg.body, cfg.pupL, cfg.pupR, cfg.shape, anchors,
   );
-  updateLeaderLines(anchors);
 
-  // Orbiting mini-blobs
+  // Orbiting 3 mini-blobs around main ball in a crisp circle
   const stageRect = $('heroStage').getBoundingClientRect();
-  for (const m of miniDefs) {
-    const ang = m.baseAngle + (reduceMotion ? 0 : (now / 1000) * m.speed);
-    const ox = Math.cos(ang) * stageRect.width * m.radiusX;
-    const oy = Math.sin(ang) * stageRect.height * m.radiusY;
-    m.el.style.transform = `translate3d(${ox.toFixed(1)}px, ${oy.toFixed(1)}px, 0)`;
+  const blobR = cssSize * 0.5;
+  const orbitR = blobR * 1.28;
+  for (let idx = 0; idx < miniDefs.length; idx++) {
+    const m = miniDefs[idx];
+    const ang = m.offset + (reduceMotion ? 0 : tSec * 0.28);
+    const relFloatX = reduceMotion ? 0 : Math.sin(tSec * 1.55 + idx * 2.1) * 5;
+    const relFloatY = reduceMotion ? 0 : Math.cos(tSec * 1.35 + idx * 1.7) * 5;
+    const ox = mainFloatX * 0.35 + Math.cos(ang) * orbitR + relFloatX;
+    const oy = mainFloatY * 0.35 + Math.sin(ang) * orbitR + relFloatY;
+    const mRot = reduceMotion ? 0 : Math.sin(tSec * 1.15 + idx * 1.9) * 5;
+    m.el.style.transform = `translate3d(${ox.toFixed(1)}px, ${oy.toFixed(1)}px, 0) rotate(${mRot.toFixed(2)}deg)`;
 
     const mc = m.el.querySelector('canvas');
     const mg = mc.getContext('2d');
@@ -561,8 +563,8 @@ function tickHero(now) {
       ty = clamp((pointer.x - (mr.left + mr.width / 2)) / 240, -1, 1) * 0.52;
       tp = clamp((pointer.y - (mr.top + mr.height / 2)) / 240, -1, 1) * 0.36;
     } else {
-      ty = Math.sin(now * 0.0011 + m.baseAngle) * 0.25;
-      tp = Math.cos(now * 0.0009 + m.baseAngle) * 0.16;
+      ty = Math.sin(tSec * 1.1 + m.offset) * 0.25;
+      tp = Math.cos(tSec * 0.9 + m.offset) * 0.16;
     }
     m.yaw += (ty - m.yaw) * k;
     m.pitch += (tp - m.pitch) * k;
@@ -570,17 +572,28 @@ function tickHero(now) {
     drawSphereBlob(mg, 112, m.yaw, m.pitch, mb, 0, 0, cfg.body, cfg.pupL, cfg.pupR, m.shape, null);
   }
 
+  // Slowly orbit the 2 color callout labels around the main ball (paused on hover or open popover)
+  const popOpen = $('eyePopover').matches(':popover-open') || $('pupilPopover').matches(':popover-open');
+  if (!reduceMotion && !calloutHovered && !popOpen) {
+    calloutAngle += dt * 0.15;
+  }
+  const maxHalfW = Math.max(120, stageRect.width * 0.5 - 74);
+  const maxHalfH = Math.max(150, stageRect.height * 0.5 - 32);
+  const calloutR = Math.min(blobR * 1.72, Math.max(blobR * 1.38, Math.min(maxHalfW, maxHalfH * 1.12)));
+
+  const positionCallout = (el, theta) => {
+    const x = clamp(Math.cos(theta) * calloutR, -maxHalfW, maxHalfW);
+    const y = clamp(Math.sin(theta) * calloutR * 0.92, -maxHalfH, maxHalfH);
+    el.style.transform = `translate(-50%, -50%) translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+  };
+  positionCallout($('calloutEye'), calloutAngle);
+  positionCallout($('calloutPupil'), calloutAngle + Math.PI);
+
+  updateLeaderLines(anchors);
   requestAnimationFrame(tickHero);
 }
 
 // ---- Primary Interactions ----
-for (const b of $('shapeGrid').children) {
-  b.addEventListener('click', () => {
-    cfg.shape = Number(b.dataset.shape);
-    syncUi();
-    pushConfig();
-  });
-}
 
 $('chkLinkPupils').addEventListener('change', (e) => {
   if (e.target.checked) {

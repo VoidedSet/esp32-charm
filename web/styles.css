@@ -146,16 +146,15 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  height: 36px;
-  padding: 0 14px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--text);
-  font-size: 0.84rem;
+  height: 34px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 0.85rem;
   font-weight: 600;
-  backdrop-filter: blur(12px);
-  transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+  transition: color 0.16s ease, opacity 0.16s ease, transform 0.12s ease;
 }
 
 .pill svg {
@@ -165,17 +164,15 @@ button {
 }
 
 .pill:hover {
-  background: rgba(255, 255, 255, 0.1);
-  border-color: var(--border-strong);
+  color: #ffffff;
 }
 
 .pill:active {
-  transform: scale(0.97);
+  transform: scale(0.96);
 }
 
 .pill.primary {
-  background: rgba(255, 255, 255, 0.11);
-  border-color: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
 }
 
 .conn-dot, .mini-dot {
@@ -233,14 +230,13 @@ button {
 
 .blob-frame {
   position: relative;
-  width: clamp(236px, 44vmin, 344px);
+  width: clamp(232px, 42vmin, 336px);
   aspect-ratio: 1;
   border-radius: 50%;
   z-index: 2;
   display: grid;
   place-items: center;
   will-change: transform;
-  filter: drop-shadow(0 28px 60px rgba(0, 0, 0, 0.95));
 }
 
 #heroBlob {
@@ -252,26 +248,20 @@ button {
   touch-action: none;
 }
 
-/* Orbiting Mini Blobs */
+/* Orbiting Mini Blobs (pure matte black, zero edge border/shine) */
 .mini-blob {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: clamp(46px, 8.5vmin, 62px);
-  height: clamp(46px, 8.5vmin, 62px);
-  margin: calc(clamp(46px, 8.5vmin, 62px) * -0.5) 0 0 calc(clamp(46px, 8.5vmin, 62px) * -0.5);
+  width: clamp(46px, 8.2vmin, 60px);
+  height: clamp(46px, 8.2vmin, 60px);
+  margin: calc(clamp(46px, 8.2vmin, 60px) * -0.5) 0 0 calc(clamp(46px, 8.2vmin, 60px) * -0.5);
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: #000;
+  background: #000000;
   z-index: 2;
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.7), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
   will-change: transform;
-  transition: filter 0.2s ease;
-}
-
-.mini-blob:hover {
-  filter: brightness(1.12);
 }
 
 .mini-blob canvas {
@@ -281,97 +271,59 @@ button {
   border-radius: 50%;
 }
 
-/* Floating Color & Shape Callouts */
+/* Boxless Orbiting Color Callouts */
 .callout {
   position: absolute;
+  left: 50%;
+  top: 50%;
   z-index: 4;
   display: inline-flex;
   align-items: center;
-  gap: 11px;
-  padding: 8px 14px 8px 10px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(12, 13, 18, 0.72);
-  backdrop-filter: blur(14px);
+  gap: 10px;
+  padding: 4px 6px;
+  border: 0;
+  background: transparent;
   text-align: left;
-  transition: border-color 0.18s ease, background-color 0.18s ease, transform 0.14s ease;
+  white-space: nowrap;
+  will-change: transform;
+  opacity: 0.9;
+  transition: opacity 0.18s ease;
 }
 
 .callout:hover {
-  border-color: rgba(255, 255, 255, 0.28);
-  background: rgba(22, 24, 32, 0.88);
-  transform: translateY(-1px);
-}
-
-.callout-eye {
-  top: 6%;
-  left: 6%;
-}
-
-.callout-pupil {
-  bottom: 7%;
-  right: 6%;
+  opacity: 1;
 }
 
 .callout-swatch {
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
-  border: 1.5px solid rgba(255, 255, 255, 0.28);
   flex-shrink: 0;
-}
-
-.callout-icon {
-  width: 34px;
-  height: 22px;
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-}
-
-.callout-icon svg {
-  width: 34px;
-  height: 22px;
-  display: block;
 }
 
 .callout-text {
   display: flex;
-  flex-direction: column;
+  align-items: baseline;
+  gap: 7px;
   line-height: 1.15;
 }
 
 .callout-text strong {
-  font-size: 0.92rem;
+  font-size: 0.96rem;
   font-weight: 700;
   color: #ffffff;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
 }
 
 .callout-text span {
-  font-size: 0.75rem;
+  font-size: 0.86rem;
   color: var(--muted);
-}
-
-.stage-hint {
-  margin: 4px 0 0;
-  font-size: 0.78rem;
-  color: rgba(255, 255, 255, 0.36);
-  letter-spacing: 0.01em;
 }
 
 @media (max-width: 680px) {
   .hero-stage {
     height: min(74dvh, 520px);
     min-height: 430px;
-  }
-  .callout-eye {
-    top: 2%;
-    left: 2%;
-  }
-  .callout-pupil {
-    bottom: 2%;
-    right: 2%;
   }
 }
 
