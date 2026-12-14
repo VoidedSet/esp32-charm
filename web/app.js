@@ -73,7 +73,7 @@ let ringCanvas = null;
 let coverRgb565 = null;
 let ringBytes = null;
 let syncBusy = false;
-let activePupilSide = 'left';
+let pupilMode = 'both'; // 'both' | 'left' | 'right'
 
 function saveLocalCfg() {
   try { localStorage.setItem('charm.cfg.v1', JSON.stringify(cfg)); } catch {}
@@ -120,11 +120,10 @@ function pushConfig() {
 }
 
 // ---- Custom 2D Spectrum Color Picker Component ----
-function makeSpectrumPicker({ canvasId, knobId, hueId, hexId, prevId, onChange }) {
+function makeSpectrumPicker({ canvasId, knobId, hueId, prevId, onChange }) {
   const canvas = $(canvasId);
   const knob = $(knobId);
   const hueSlider = $(hueId);
-  const hexInput = $(hexId);
   const prev = $(prevId);
   const ctx = canvas.getContext('2d');
   let hsv = [36, 0.96, 0.98];
@@ -152,9 +151,7 @@ function makeSpectrumPicker({ canvasId, knobId, hueId, hexId, prevId, onChange }
     knob.style.left = `${hsv[1] * 100}%`;
     knob.style.top = `${(1 - hsv[2]) * 100}%`;
     hueSlider.value = Math.round(hsv[0]);
-    const hex = hexOf(rgb);
-    if (document.activeElement !== hexInput) hexInput.value = hex;
-    prev.style.background = hex;
+    prev.style.background = hexOf(rgb);
   }
 
   function setRgb(rgb) {
@@ -192,30 +189,21 @@ function makeSpectrumPicker({ canvasId, knobId, hueId, hexId, prevId, onChange }
     commitFromHsv();
   });
 
-  hexInput.addEventListener('input', () => {
-    const rgb = rgbOf(hexInput.value);
-    if (!rgb) return;
-    hsv = rgbToHsv(rgb);
-    drawSv();
-    refreshUi(rgb);
-    onChange(rgb);
-  });
-
   return { setRgb };
 }
 
 const bodyPicker = makeSpectrumPicker({
-  canvasId: 'svBody', knobId: 'knobBody', hueId: 'hueBody', hexId: 'hexBody', prevId: 'prevBody',
+  canvasId: 'svBody', knobId: 'knobBody', hueId: 'hueBody', prevId: 'prevBody',
   onChange: (rgb) => { cfg.body = rgb; syncUi(); pushConfig(); },
 });
 
 const pupilPicker = makeSpectrumPicker({
-  canvasId: 'svPupil', knobId: 'knobPupil', hueId: 'huePupil', hexId: 'hexPupil', prevId: 'prevPupil',
+  canvasId: 'svPupil', knobId: 'knobPupil', hueId: 'huePupil', prevId: 'prevPupil',
   onChange: (rgb) => {
-    if ($('chkLinkPupils').checked) {
+    if (pupilMode === 'both') {
       cfg.pupL = [...rgb];
       cfg.pupR = [...rgb];
-    } else if (activePupilSide === 'left') {
+    } else if (pupilMode === 'left') {
       cfg.pupL = rgb;
     } else {
       cfg.pupR = rgb;
@@ -227,7 +215,7 @@ const pupilPicker = makeSpectrumPicker({
 
 function syncUi() {
   const bodyHex = hexOf(cfg.body);
-  const activePup = activePupilSide === 'left' ? cfg.pupL : cfg.pupR;
+  const activePup = pupilMode === 'right' ? cfg.pupR : cfg.pupL;
   const pupHex = hexOf(activePup);
   const eyeName = nameColor(cfg.body);
   const pupName = sameRgb(cfg.pupL, cfg.pupR)
@@ -236,11 +224,11 @@ function syncUi() {
 
   $('swatchEye').style.background = bodyHex;
   $('lblEyeName').textContent = eyeName;
-  $('popEyeName').textContent = `${eyeName} · ${bodyHex}`;
+  $('popEyeName').textContent = eyeName;
 
   $('swatchPupil').style.background = pupHex;
   $('lblPupilName').textContent = pupName;
-  $('popPupilName').textContent = `${pupName} · ${pupHex}`;
+  $('popPupilName').textContent = pupName;
 
   document.documentElement.style.setProperty('--orb-c1', bodyHex);
   document.documentElement.style.setProperty('--orb-c2', pupHex);
@@ -254,9 +242,10 @@ function syncUi() {
     m.el.setAttribute('aria-label', `Switch to ${SHAPES[m.shape]} pupils`);
   });
 
-  const linked = sameRgb(cfg.pupL, cfg.pupR);
-  $('chkLinkPupils').checked = linked;
-  $('pupilSideTabs').classList.toggle('hidden', linked);
+  if (pupilMode === 'both' && !sameRgb(cfg.pupL, cfg.pupR)) pupilMode = 'left';
+  for (const b of $('pupilModeSeg').children) {
+    b.classList.toggle('active', b.dataset.mode === pupilMode);
+  }
 
   bodyPicker.setRgb(cfg.body);
   pupilPicker.setRgb(activePup);
@@ -267,12 +256,11 @@ function syncUi() {
 function updateConnUi() {
   const on = ble.connected;
   $('connDot').classList.toggle('on', on);
-  $('btnConnectLabel').textContent = on ? 'Connected' : 'Connect';
+  $('btnConnectLabel').textContent = on ? (ble.deviceName || 'charm') : 'charm';
   if (ble.isNative) {
-    $('btnMusicPerm').classList.remove('hidden');
     const permOk = Boolean(window.CharmNative?.hasNotificationAccess?.());
+    $('btnMusicPerm').classList.toggle('hidden', permOk);
     $('musicDot').classList.toggle('on', permOk);
-    $('musicPermLabel').textContent = permOk ? 'Music Sync On' : 'Enable Music Sync';
   }
   const badge = $('modeBadge');
   if (badge) {
@@ -405,12 +393,14 @@ function drawSphereBlob(ctx, size, yaw, pitch, blinkT, smile, pokeSquash, bodyRg
     ctx.restore();
 
     if (anchorsOut) {
+      const pupAx = cx + ex + (side * pd.u * rx * 0.72 + Math.sin(yaw) * rx * 0.36) * 0.45;
+      const pupAy = cy + ey + (pd.v * ry * 0.72 + Math.sin(pitch) * ry * 0.34) * 0.45;
       if (ed.isLeft) {
-        anchorsOut.eye = { x: cx + ex - rx * 0.56, y: cy + ey - ry * 0.44 };
+        anchorsOut.leftEye = { x: cx + ex - rx * 0.62, y: cy + ey - ry * 0.32 };
+        anchorsOut.leftPupil = { x: pupAx, y: pupAy };
       } else {
-        const ax = cx + ex + (side * pd.u * rx * 0.72 + Math.sin(yaw) * rx * 0.36) * 0.45;
-        const ay = cy + ey + (pd.v * ry * 0.72 + Math.sin(pitch) * ry * 0.34) * 0.45;
-        anchorsOut.pupil = { x: ax, y: ay };
+        anchorsOut.rightEye = { x: cx + ex + rx * 0.62, y: cy + ey - ry * 0.32 };
+        anchorsOut.rightPupil = { x: pupAx, y: pupAy };
       }
     }
   }
@@ -436,7 +426,9 @@ let swapAnim = null;
 const easeInOutCubic = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
 miniDefs.forEach((m, idx) => {
-  m.el.addEventListener('click', () => {
+  const triggerSwap = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
     if (swapAnim) return;
     const pickedShape = m.shape;
     const prevMainShape = cfg.shape;
@@ -452,7 +444,7 @@ miniDefs.forEach((m, idx) => {
     swapAnim = {
       idx,
       startAt: performance.now(),
-      dur: 480,
+      dur: 460,
       fromX: m.x,
       fromY: m.y,
       fromShape: pickedShape,
@@ -460,10 +452,14 @@ miniDefs.forEach((m, idx) => {
     };
     m.el.style.zIndex = '5';
     $('blobFrame').style.zIndex = '2';
+  };
+  m.el.addEventListener('pointerdown', triggerSwap);
+  m.el.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') triggerSwap(e);
   });
 });
 
-heroCanvas.addEventListener('click', () => {
+heroCanvas.addEventListener('pointerdown', () => {
   heroState.pokeAt = performance.now();
   if (ble.connected) ble.wake().catch((e) => log(e.message));
 });
@@ -478,39 +474,47 @@ let calloutAngle = -2.35;
 
 const blinkCurve = (b) => (b < 80 ? (b / 80) * 0.95 : b < 200 ? (1 - (b - 80) / 120) * 0.95 : 0);
 
-function updateLeaderLines(anchors) {
-  const stageRect = $('heroStage').getBoundingClientRect();
-  const blobRect = heroCanvas.getBoundingClientRect();
-  const scale = blobRect.width / (heroCanvas.width / (window.devicePixelRatio || 1));
+function updateLeaderLines(anchors, stageW, stageH, mainSize, floatX, floatY, rotRad, eyePos, pupilPos) {
+  const halfStageX = stageW * 0.5;
+  const halfStageY = stageH * 0.5;
+  const halfMain = mainSize * 0.5;
+  const cosR = Math.cos(rotRad), sinR = Math.sin(rotRad);
 
-  const mapBlobPt = (pt) => ({
-    x: blobRect.left - stageRect.left + pt.x * scale,
-    y: blobRect.top - stageRect.top + pt.y * scale,
-  });
+  const mapAnchor = (pt) => {
+    const lx = pt.x - halfMain;
+    const ly = pt.y - halfMain;
+    return {
+      x: halfStageX + floatX + lx * cosR - ly * sinR,
+      y: halfStageY + floatY + lx * sinR + ly * cosR,
+    };
+  };
 
-  const placeLine = (lineId, dotId, startPt, targetEl) => {
-    const r = targetEl.getBoundingClientRect();
-    const tx = r.left - stageRect.left + r.width / 2;
-    const ty = r.top - stageRect.top + r.height / 2;
+  const placeLine = (lineId, startPt, pos, calloutEl) => {
+    const tx = halfStageX + pos.x;
+    const ty = halfStageY + pos.y;
     const dx = tx - startPt.x;
     const dy = ty - startPt.y;
     const dist = Math.hypot(dx, dy) || 1;
-    const pad = Math.min(dist * 0.42, Math.max(r.width, r.height) * 0.56);
-    const x2 = tx - (dx / dist) * pad;
-    const y2 = ty - (dy / dist) * pad;
+    const cw = calloutEl.offsetWidth || 100;
+    const ch = calloutEl.offsetHeight || 28;
+    const stopGap = Math.min(dist * 0.42, Math.hypot(cw * 0.42 * (dx / dist), ch * 0.72 * (dy / dist)) + 14);
+    const x2 = tx - (dx / dist) * stopGap;
+    const y2 = ty - (dy / dist) * stopGap;
 
     const line = $(lineId);
     line.setAttribute('x1', startPt.x.toFixed(1));
     line.setAttribute('y1', startPt.y.toFixed(1));
     line.setAttribute('x2', x2.toFixed(1));
     line.setAttribute('y2', y2.toFixed(1));
-    const dot = $(dotId);
-    dot.setAttribute('cx', startPt.x.toFixed(1));
-    dot.setAttribute('cy', startPt.y.toFixed(1));
   };
 
-  if (anchors.eye) placeLine('lineEye', 'dotEye', mapBlobPt(anchors.eye), $('calloutEye'));
-  if (anchors.pupil) placeLine('linePupil', 'dotPupil', mapBlobPt(anchors.pupil), $('calloutPupil'));
+  // Switch eyes dynamically based on which side of the sphere the callouts sit on -> never criss-cross!
+  const eyeOnLeft = eyePos.x < 0;
+  const eyeAnchor = eyeOnLeft ? anchors.leftEye : anchors.rightEye;
+  const pupAnchor = eyeOnLeft ? anchors.rightPupil : anchors.leftPupil;
+
+  if (eyeAnchor) placeLine('lineEye', mapAnchor(eyeAnchor), eyePos, $('calloutEye'));
+  if (pupAnchor) placeLine('linePupil', mapAnchor(pupAnchor), pupilPos, $('calloutPupil'));
 }
 
 let lastHeroT = performance.now();
@@ -519,18 +523,23 @@ function tickHero(now) {
   lastHeroT = now;
   const tSec = now / 1000;
 
+  // Use invariant layout widths (never getBoundingClientRect!) so scale() animations never corrupt math
   const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const frameRect = $('blobFrame').getBoundingClientRect();
-  const cssSize = Math.max(200, Math.round(frameRect.width));
-  if (heroCanvas.width !== Math.round(cssSize * dpr)) {
-    heroCanvas.width = heroCanvas.height = Math.round(cssSize * dpr);
+  const stageEl = $('heroStage');
+  const stageW = stageEl.clientWidth || window.innerWidth;
+  const stageH = stageEl.clientHeight || window.innerHeight;
+  const mainSize = Math.max(200, $('blobFrame').offsetWidth || 300);
+  const miniSize = Math.max(48, miniDefs[0].el.offsetWidth || 68);
+
+  if (heroCanvas.width !== Math.round(mainSize * dpr)) {
+    heroCanvas.width = heroCanvas.height = Math.round(mainSize * dpr);
   }
   heroCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
   const pointerLive = pointer.active && (now - pointer.at) < 4200;
   if (pointerLive) {
-    const cx = frameRect.left + frameRect.width / 2;
-    const cy = frameRect.top + frameRect.height / 2;
+    const cx = window.innerWidth * 0.5;
+    const cy = window.innerHeight * 0.5;
     const dx = (pointer.x - cx) / Math.max(140, window.innerWidth * 0.34);
     const dy = (pointer.y - cy) / Math.max(140, window.innerHeight * 0.34);
     heroState.targetYaw = clamp(dx, -1, 1) * 0.62;
@@ -564,19 +573,17 @@ function tickHero(now) {
   const pokeSquash = pokeActive ? Math.sin(pokeElapsed * Math.PI * 3.5) * Math.exp(-pokeElapsed * 3.2) : 0;
   const smile = pokeActive ? Math.sin(Math.min(1, pokeElapsed / 1.1) * Math.PI) : 0;
 
-  let mainFloatX = 0, mainFloatY = 0, mainRot = 0;
+  let mainFloatX = 0, mainFloatY = 0, mainRotDeg = 0;
   if (!reduceMotion) {
     mainFloatX = Math.sin(tSec * 0.92) * 6;
     mainFloatY = Math.sin(tSec * 1.38) * 7;
-    mainRot = Math.sin(tSec * 0.74) * 3.2;
+    mainRotDeg = Math.sin(tSec * 0.74) * 3.2;
   }
 
-  const stageRect = $('heroStage').getBoundingClientRect();
-  const blobR = cssSize * 0.5;
+  const blobR = mainSize * 0.5;
   const orbitR = blobR * 1.26;
-  const miniSize = Math.max(48, miniDefs[0].el.getBoundingClientRect().width || 68);
-  const ratio = miniSize / cssSize;
-  const invRatio = cssSize / miniSize;
+  const ratio = miniSize / mainSize;
+  const invRatio = mainSize / miniSize;
 
   let swapE = 0;
   if (swapAnim) {
@@ -597,12 +604,12 @@ function tickHero(now) {
   const anchors = {};
   const mainRenderShape = swapAnim ? swapAnim.prevMainShape : cfg.shape;
   drawSphereBlob(
-    heroCtx, cssSize,
+    heroCtx, mainSize,
     heroState.yaw + swayYaw, heroState.pitch + swayPitch, blink, smile, pokeSquash,
     cfg.body, cfg.pupL, cfg.pupR, mainRenderShape, anchors,
   );
 
-  // Compute orbiting 3 mini-blobs around main ball
+  // Compute & position orbiting 3 mini-blobs
   for (let idx = 0; idx < miniDefs.length; idx++) {
     const m = miniDefs[idx];
     const ang = m.offset + (reduceMotion ? 0 : tSec * 0.28);
@@ -634,11 +641,12 @@ function tickHero(now) {
 
     const mc = m.el.querySelector('canvas');
     const mg = mc.getContext('2d');
-    const mr = m.el.getBoundingClientRect();
     let ty = 0, tp = 0;
     if (pointerLive) {
-      ty = clamp((pointer.x - (mr.left + mr.width / 2)) / 240, -1, 1) * 0.52;
-      tp = clamp((pointer.y - (mr.top + mr.height / 2)) / 240, -1, 1) * 0.36;
+      const mxAbs = window.innerWidth * 0.5 + ox;
+      const myAbs = window.innerHeight * 0.5 + oy;
+      ty = clamp((pointer.x - mxAbs) / 240, -1, 1) * 0.52;
+      tp = clamp((pointer.y - myAbs) / 240, -1, 1) * 0.36;
     } else {
       ty = Math.sin(tSec * 1.1 + m.offset) * 0.25;
       tp = Math.cos(tSec * 0.9 + m.offset) * 0.16;
@@ -646,7 +654,7 @@ function tickHero(now) {
     m.yaw += (ty - m.yaw) * k;
     m.pitch += (tp - m.pitch) * k;
     const mb = reduceMotion ? 0 : blinkCurve((now + m.blinkOffset) % 3600);
-    drawSphereBlob(mg, 180, m.yaw, m.pitch, mb, 0, 0, cfg.body, cfg.pupL, cfg.pupR, renderShape, null);
+    drawSphereBlob(mg, 240, m.yaw, m.pitch, mb, 0, 0, cfg.body, cfg.pupL, cfg.pupR, renderShape, null);
   }
 
   if (swapAnim) {
@@ -659,65 +667,46 @@ function tickHero(now) {
     const mx = mainFloatX + dx * swapE + nx * arc;
     const my = mainFloatY + dy * swapE + ny * arc;
     const mScale = 1 + (ratio - 1) * swapE;
-    $('blobFrame').style.transform = `translate3d(${mx.toFixed(1)}px, ${my.toFixed(1)}px, 0) scale(${mScale.toFixed(3)}) rotate(${mainRot.toFixed(2)}deg)`;
+    $('blobFrame').style.transform = `translate3d(${mx.toFixed(1)}px, ${my.toFixed(1)}px, 0) scale(${mScale.toFixed(3)}) rotate(${mainRotDeg.toFixed(2)}deg)`;
     $('leaderSvg').style.opacity = String((1 - Math.sin(swapE * Math.PI) * 0.88).toFixed(2));
   } else {
-    $('blobFrame').style.transform = `translate3d(${mainFloatX.toFixed(1)}px, ${mainFloatY.toFixed(1)}px, 0) rotate(${mainRot.toFixed(2)}deg)`;
+    $('blobFrame').style.transform = `translate3d(${mainFloatX.toFixed(1)}px, ${mainFloatY.toFixed(1)}px, 0) rotate(${mainRotDeg.toFixed(2)}deg)`;
   }
 
-  // Slowly orbit the 2 color callout labels around the main ball (paused on hover or open popover)
+  // Orbit the 2 color callout labels smoothly around the main ball
   const popOpen = $('eyePopover').matches(':popover-open') || $('pupilPopover').matches(':popover-open');
   if (!reduceMotion && !calloutHovered && !popOpen) {
     calloutAngle += dt * 0.15;
   }
-  const maxHalfW = Math.max(120, stageRect.width * 0.5 - 74);
-  const maxHalfH = Math.max(150, stageRect.height * 0.5 - 32);
-  const calloutR = Math.min(blobR * 1.56, Math.max(blobR * 1.28, Math.min(maxHalfW, maxHalfH * 1.1)));
+  const maxHalfW = Math.max(96, stageW * 0.5 - 76);
+  const maxHalfH = Math.max(136, stageH * 0.5 - 32);
+  const calloutR = Math.min(blobR * 1.56, Math.max(blobR * 1.24, Math.min(maxHalfW, maxHalfH * 1.08)));
 
-  const positionCallout = (el, theta) => {
-    const x = clamp(Math.cos(theta) * calloutR, -maxHalfW, maxHalfW);
-    const y = clamp(Math.sin(theta) * calloutR * 0.92, -maxHalfH, maxHalfH);
-    el.style.transform = `translate(-50%, -50%) translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
-  };
-  positionCallout($('calloutEye'), calloutAngle);
-  positionCallout($('calloutPupil'), calloutAngle + Math.PI);
+  const calcCalloutPos = (theta) => ({
+    x: clamp(Math.cos(theta) * calloutR, -maxHalfW, maxHalfW),
+    y: clamp(Math.sin(theta) * calloutR * 0.92, -maxHalfH, maxHalfH),
+  });
+  const eyePos = calcCalloutPos(calloutAngle);
+  const pupilPos = calcCalloutPos(calloutAngle + Math.PI);
 
-  updateLeaderLines(anchors);
+  $('calloutEye').style.transform = `translate(-50%, -50%) translate3d(${eyePos.x.toFixed(1)}px, ${eyePos.y.toFixed(1)}px, 0)`;
+  $('calloutPupil').style.transform = `translate(-50%, -50%) translate3d(${pupilPos.x.toFixed(1)}px, ${pupilPos.y.toFixed(1)}px, 0)`;
+
+  updateLeaderLines(anchors, stageW, stageH, mainSize, mainFloatX, mainFloatY, (mainRotDeg * Math.PI) / 180, eyePos, pupilPos);
   requestAnimationFrame(tickHero);
 }
 
 // ---- Primary Interactions ----
-
-$('chkLinkPupils').addEventListener('change', (e) => {
-  if (e.target.checked) {
-    const col = activePupilSide === 'left' ? cfg.pupL : cfg.pupR;
-    cfg.pupL = [...col];
-    cfg.pupR = [...col];
-  }
-  syncUi();
-  pushConfig();
-});
-
-for (const b of $('pupilSideTabs').children) {
+for (const b of $('pupilModeSeg').children) {
   b.addEventListener('click', () => {
-    activePupilSide = b.dataset.side;
-    for (const x of $('pupilSideTabs').children) x.classList.toggle('active', x === b);
+    pupilMode = b.dataset.mode;
+    if (pupilMode === 'both') {
+      cfg.pupR = [...cfg.pupL];
+    }
     syncUi();
+    pushConfig();
   });
 }
-
-$('closeEyePop').addEventListener('click', () => $('eyePopover').hidePopover?.());
-$('closePupilPop').addEventListener('click', () => $('pupilPopover').hidePopover?.());
-
-$('btnShuffle').addEventListener('click', () => {
-  const pair = randomHarmoniousPair();
-  cfg.body = pair.body;
-  cfg.pupL = [...pair.pupil];
-  cfg.pupR = [...pair.pupil];
-  cfg.shape = Math.floor(Math.random() * 4);
-  syncUi();
-  pushConfig();
-});
 
 $('btnMusicPerm').addEventListener('click', () => {
   if (ble.isNative) window.CharmNative?.openNotificationAccessSettings?.();
@@ -1155,7 +1144,10 @@ function startDevSimulator() {
 }
 
 // ---- Boot ----
-if (isDevMode) initDevStudio();
+if (isDevMode) {
+  document.body.classList.add('dev-mode');
+  initDevStudio();
+}
 syncUi();
 updateConnUi();
 document.fonts?.ready.then(() => {

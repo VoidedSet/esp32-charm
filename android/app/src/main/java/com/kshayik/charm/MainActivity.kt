@@ -37,8 +37,8 @@ class MainActivity : AppCompatActivity(), CharmBleManager.Listener {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.parseColor("#050507")
-        window.navigationBarColor = Color.parseColor("#050507")
+        window.statusBarColor = Color.parseColor("#0b0c11")
+        window.navigationBarColor = Color.parseColor("#0b0c11")
 
         ble = CharmBleManager.get(this)
         ble.addListener(this)
@@ -48,7 +48,10 @@ class MainActivity : AppCompatActivity(), CharmBleManager.Listener {
             .build()
 
         webView = WebView(this).apply {
-            setBackgroundColor(Color.parseColor("#050507"))
+            setBackgroundColor(Color.parseColor("#0b0c11"))
+            isVerticalScrollBarEnabled = false
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = android.view.View.OVER_SCROLL_NEVER
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false

@@ -3,38 +3,34 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#050507">
+  <meta name="theme-color" content="#0b0c11">
   <title>charm</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="./styles.css?v=4">
+  <link rel="stylesheet" href="./styles.css?v=6">
 </head>
 <body>
   <div class="ambient" aria-hidden="true">
-    <span class="orb orb-a" id="orbA"></span>
-    <span class="orb orb-b" id="orbB"></span>
-    <span class="orb orb-c" id="orbC"></span>
+    <span class="orb orb-a"></span>
+    <span class="orb orb-b"></span>
+    <span class="orb orb-c"></span>
+    <span class="orb orb-d"></span>
+    <span class="orb orb-e"></span>
+    <span class="orb orb-f"></span>
+    <span class="orb orb-g"></span>
   </div>
 
   <header class="topbar">
-    <div class="brand-group">
-      <span class="wordmark">charm</span>
+    <div class="top-actions">
       <button type="button" class="pill subtle hidden" id="btnMusicPerm">
         <span class="mini-dot" id="musicDot"></span>
-        <span id="musicPermLabel">Music Sync</span>
+        <span id="musicPermLabel">Enable Sync</span>
       </button>
-    </div>
-
-    <div class="top-actions">
       <button type="button" class="pill subtle hidden" id="btnDevToggle">Dev Studio</button>
-      <button type="button" class="pill subtle" id="btnShuffle" aria-label="Shuffle custom colors">
-        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M13.5 3.5H17v3.5M17 3.5l-4.2 4.2M3 6h3.2l7.6 8H17m-3.5 2.5H17V13m-14 1h3.2l2.1-2.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <span>Shuffle</span>
-      </button>
-      <button type="button" class="pill primary" id="btnConnect">
+      <button type="button" class="pill primary" id="btnConnect" aria-label="Connect Charm">
         <span class="conn-dot" id="connDot"></span>
-        <span id="btnConnectLabel">Connect</span>
+        <span id="btnConnectLabel">charm</span>
       </button>
     </div>
   </header>
@@ -43,9 +39,7 @@
     <div class="hero-stage" id="heroStage">
       <svg class="leader-svg" id="leaderSvg" aria-hidden="true">
         <line class="leader-line" id="lineEye" x1="0" y1="0" x2="0" y2="0"></line>
-        <circle class="leader-dot" id="dotEye" cx="0" cy="0" r="2.5"></circle>
         <line class="leader-line" id="linePupil" x1="0" y1="0" x2="0" y2="0"></line>
-        <circle class="leader-dot" id="dotPupil" cx="0" cy="0" r="2.5"></circle>
       </svg>
 
       <div class="blob-frame" id="blobFrame">
@@ -53,13 +47,13 @@
       </div>
 
       <button type="button" class="mini-blob" id="mini0" aria-label="Switch pupil shape">
-        <canvas width="180" height="180" aria-hidden="true"></canvas>
+        <canvas width="240" height="240" aria-hidden="true"></canvas>
       </button>
       <button type="button" class="mini-blob" id="mini1" aria-label="Switch pupil shape">
-        <canvas width="180" height="180" aria-hidden="true"></canvas>
+        <canvas width="240" height="240" aria-hidden="true"></canvas>
       </button>
       <button type="button" class="mini-blob" id="mini2" aria-label="Switch pupil shape">
-        <canvas width="180" height="180" aria-hidden="true"></canvas>
+        <canvas width="240" height="240" aria-hidden="true"></canvas>
       </button>
 
       <button type="button" class="callout callout-eye" id="calloutEye" popovertarget="eyePopover">
@@ -80,62 +74,41 @@
     </div>
   </main>
 
-  <!-- Outer Eye Color Picker Popover -->
+  <!-- Sleek Bottom-Docked Eye Color Picker -->
   <div id="eyePopover" class="picker-popover" popover>
     <div class="pop-head">
-      <div>
-        <h3>Eye Color</h3>
-        <p class="pop-sub" id="popEyeName">tangerine</p>
+      <div class="pop-title-row">
+        <span class="pop-dot" id="prevBody"></span>
+        <span class="pop-name" id="popEyeName">tangerine</span>
+        <span class="pop-role">eye</span>
       </div>
-      <button type="button" class="pop-close" id="closeEyePop" aria-label="Close eye color picker">×</button>
     </div>
     <div class="sv-wrap">
-      <canvas class="sv-canvas" id="svBody" width="240" height="156"></canvas>
+      <canvas class="sv-canvas" id="svBody" width="280" height="128"></canvas>
       <span class="sv-knob" id="knobBody"></span>
     </div>
-    <label class="hue-label">
-      <span>Hue</span>
-      <input type="range" class="hue-slider" id="hueBody" min="0" max="360" value="36">
-    </label>
-    <div class="hex-row">
-      <span class="hex-preview" id="prevBody"></span>
-      <input type="text" class="hex-input" id="hexBody" maxlength="7" spellcheck="false" aria-label="Eye color hex code">
-    </div>
+    <input type="range" class="hue-slider" id="hueBody" min="0" max="360" value="36" aria-label="Eye hue">
   </div>
 
-  <!-- Pupil Color Picker Popover -->
+  <!-- Sleek Bottom-Docked Pupil Color Picker -->
   <div id="pupilPopover" class="picker-popover" popover>
     <div class="pop-head">
-      <div>
-        <h3>Pupil Color</h3>
-        <p class="pop-sub" id="popPupilName">moss</p>
+      <div class="pop-title-row">
+        <span class="pop-dot" id="prevPupil"></span>
+        <span class="pop-name" id="popPupilName">moss</span>
+        <span class="pop-role">pupil</span>
       </div>
-      <button type="button" class="pop-close" id="closePupilPop" aria-label="Close pupil color picker">×</button>
-    </div>
-
-    <div class="pupil-mode-row">
-      <label class="switch-row">
-        <input type="checkbox" id="chkLinkPupils" checked>
-        <span>Match both pupils</span>
-      </label>
-      <div class="lr-tabs hidden" id="pupilSideTabs">
-        <button type="button" class="lr-btn active" data-side="left">Left</button>
-        <button type="button" class="lr-btn" data-side="right">Right</button>
+      <div class="mode-seg" id="pupilModeSeg" role="group" aria-label="Pupil side">
+        <button type="button" class="seg-btn active" data-mode="both">Both</button>
+        <button type="button" class="seg-btn" data-mode="left">L</button>
+        <button type="button" class="seg-btn" data-mode="right">R</button>
       </div>
     </div>
-
     <div class="sv-wrap">
-      <canvas class="sv-canvas" id="svPupil" width="240" height="156"></canvas>
+      <canvas class="sv-canvas" id="svPupil" width="280" height="128"></canvas>
       <span class="sv-knob" id="knobPupil"></span>
     </div>
-    <label class="hue-label">
-      <span>Hue</span>
-      <input type="range" class="hue-slider" id="huePupil" min="0" max="360" value="50">
-    </label>
-    <div class="hex-row">
-      <span class="hex-preview" id="prevPupil"></span>
-      <input type="text" class="hex-input" id="hexPupil" maxlength="7" spellcheck="false" aria-label="Pupil color hex code">
-    </div>
+    <input type="range" class="hue-slider" id="huePupil" min="0" max="360" value="50" aria-label="Pupil hue">
   </div>
 
   <!-- Dev Studio Drawer (only mounted/shown with ?dev=1 or #dev) -->
@@ -257,6 +230,6 @@
     </div>
   </aside>
 
-  <script type="module" src="./app.js?v=4"></script>
+  <script type="module" src="./app.js?v=6"></script>
 </body>
 </html>
