@@ -7,31 +7,29 @@
   <title>charm</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="./styles.css?v=6">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap">
+  <link rel="stylesheet" href="./styles.css?v=8">
 </head>
 <body>
-  <div class="ambient" aria-hidden="true">
-    <span class="orb orb-a"></span>
-    <span class="orb orb-b"></span>
-    <span class="orb orb-c"></span>
-    <span class="orb orb-d"></span>
-    <span class="orb orb-e"></span>
-    <span class="orb orb-f"></span>
-    <span class="orb orb-g"></span>
+  <div class="ambient" aria-hidden="true"></div>
+
+  <!-- First-Launch Intro & Naming Overlay -->
+  <div class="intro-overlay hidden" id="introOverlay" role="dialog" aria-modal="true" aria-label="Welcome">
+    <div class="intro-center">
+      <p class="intro-greet" id="introText">hiiiii</p>
+      <form class="intro-rename hidden" id="introForm" autocomplete="off">
+        <label class="intro-ask" for="introNameInput">name your charm</label>
+        <input type="text" id="introNameInput" maxlength="7" placeholder="charm" spellcheck="false" autocomplete="off">
+        <button type="submit" class="text-action" id="introSaveBtn">enter</button>
+      </form>
+    </div>
   </div>
 
+  <!-- Minimal Top-Right Single Name Control -->
   <header class="topbar">
     <div class="top-actions">
-      <button type="button" class="pill subtle hidden" id="btnMusicPerm">
-        <span class="mini-dot" id="musicDot"></span>
-        <span id="musicPermLabel">Enable Sync</span>
-      </button>
-      <button type="button" class="pill subtle hidden" id="btnDevToggle">Dev Studio</button>
-      <button type="button" class="pill primary" id="btnConnect" aria-label="Connect Charm">
-        <span class="conn-dot" id="connDot"></span>
-        <span id="btnConnectLabel">charm</span>
-      </button>
+      <button type="button" class="dev-link hidden" id="btnDevToggle">dev</button>
+      <button type="button" class="charm-name-btn" id="btnConnect" aria-label="Connect Charm">charm</button>
     </div>
   </header>
 
@@ -43,20 +41,20 @@
       </svg>
 
       <div class="blob-frame" id="blobFrame">
-        <canvas id="heroBlob" aria-label="Interactive 3D charm preview. Move pointer or tap to wake."></canvas>
+        <canvas id="heroBlob" aria-label="Interactive 3D charm preview"></canvas>
       </div>
 
       <button type="button" class="mini-blob" id="mini0" aria-label="Switch pupil shape">
-        <canvas width="240" height="240" aria-hidden="true"></canvas>
+        <canvas width="180" height="180" aria-hidden="true"></canvas>
       </button>
       <button type="button" class="mini-blob" id="mini1" aria-label="Switch pupil shape">
-        <canvas width="240" height="240" aria-hidden="true"></canvas>
+        <canvas width="180" height="180" aria-hidden="true"></canvas>
       </button>
       <button type="button" class="mini-blob" id="mini2" aria-label="Switch pupil shape">
-        <canvas width="240" height="240" aria-hidden="true"></canvas>
+        <canvas width="180" height="180" aria-hidden="true"></canvas>
       </button>
 
-      <button type="button" class="callout callout-eye" id="calloutEye" popovertarget="eyePopover">
+      <button type="button" class="callout" id="calloutEye">
         <span class="callout-swatch" id="swatchEye"></span>
         <span class="callout-text">
           <strong id="lblEyeName">tangerine</strong>
@@ -64,7 +62,7 @@
         </span>
       </button>
 
-      <button type="button" class="callout callout-pupil" id="calloutPupil" popovertarget="pupilPopover">
+      <button type="button" class="callout" id="calloutPupil">
         <span class="callout-swatch" id="swatchPupil"></span>
         <span class="callout-text">
           <strong id="lblPupilName">moss</strong>
@@ -72,46 +70,29 @@
         </span>
       </button>
     </div>
+
+    <!-- Boxless Floating HUD When In-Eye Color Wheel Is Open -->
+    <div class="wheel-hud hidden" id="wheelHud">
+      <div class="wheel-meta">
+        <span class="wheel-name" id="wheelName">tangerine</span>
+        <span class="wheel-role" id="wheelRole">eye</span>
+      </div>
+      <input type="range" class="shade-slider" id="wheelVal" min="10" max="100" value="95" aria-label="Color brightness">
+      <button type="button" class="text-action" id="btnWheelDone">done</button>
+    </div>
   </main>
 
-  <!-- Sleek Bottom-Docked Eye Color Picker -->
-  <div id="eyePopover" class="picker-popover" popover>
-    <div class="pop-head">
-      <div class="pop-title-row">
-        <span class="pop-dot" id="prevBody"></span>
-        <span class="pop-name" id="popEyeName">tangerine</span>
-        <span class="pop-role">eye</span>
-      </div>
+  <!-- Hidden Phone Vinyl Test Overlay (Vol+ & Vol- together on Android, or 5 taps on name) -->
+  <div class="phone-vinyl-overlay hidden" id="phoneVinylOverlay" role="dialog" aria-modal="true" aria-label="Vinyl Stream Monitor">
+    <div class="sim-bezel">
+      <canvas id="phoneVinylCanvas" width="240" height="240"></canvas>
     </div>
-    <div class="sv-wrap">
-      <canvas class="sv-canvas" id="svBody" width="280" height="128"></canvas>
-      <span class="sv-knob" id="knobBody"></span>
-    </div>
-    <input type="range" class="hue-slider" id="hueBody" min="0" max="360" value="36" aria-label="Eye hue">
+    <p class="phone-vinyl-track" id="phoneVinylTrack">Waiting for Spotify / music...</p>
+    <p class="phone-vinyl-sub" id="phoneVinylSub">Notification sync live preview</p>
+    <button type="button" class="text-action" id="btnClosePhoneVinyl">close</button>
   </div>
 
-  <!-- Sleek Bottom-Docked Pupil Color Picker -->
-  <div id="pupilPopover" class="picker-popover" popover>
-    <div class="pop-head">
-      <div class="pop-title-row">
-        <span class="pop-dot" id="prevPupil"></span>
-        <span class="pop-name" id="popPupilName">moss</span>
-        <span class="pop-role">pupil</span>
-      </div>
-      <div class="mode-seg" id="pupilModeSeg" role="group" aria-label="Pupil side">
-        <button type="button" class="seg-btn active" data-mode="both">Both</button>
-        <button type="button" class="seg-btn" data-mode="left">L</button>
-        <button type="button" class="seg-btn" data-mode="right">R</button>
-      </div>
-    </div>
-    <div class="sv-wrap">
-      <canvas class="sv-canvas" id="svPupil" width="280" height="128"></canvas>
-      <span class="sv-knob" id="knobPupil"></span>
-    </div>
-    <input type="range" class="hue-slider" id="huePupil" min="0" max="360" value="50" aria-label="Pupil hue">
-  </div>
-
-  <!-- Dev Studio Drawer (only mounted/shown with ?dev=1 or #dev) -->
+  <!-- Desktop Dev Studio Drawer (?dev=1 or #dev) -->
   <aside id="devDrawer" class="dev-drawer hidden" aria-label="Developer Studio">
     <div class="dev-head">
       <div>
@@ -120,7 +101,7 @@
       </div>
       <div class="dev-head-actions">
         <span class="badge" id="modeBadge">Idle Pet</span>
-        <button type="button" class="pill subtle" id="btnCloseDev">Hide</button>
+        <button type="button" class="btn-dev" id="btnCloseDev">Hide</button>
       </div>
     </div>
 
@@ -230,6 +211,6 @@
     </div>
   </aside>
 
-  <script type="module" src="./app.js?v=6"></script>
+  <script type="module" src="./app.js?v=8"></script>
 </body>
 </html>

@@ -12,6 +12,10 @@ import android.os.Looper
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 
 class MediaSyncListenerService : NotificationListenerService() {
 
@@ -85,13 +89,19 @@ class MediaSyncListenerService : NotificationListenerService() {
         val isPlaying = playingCtrl != null
 
         val ble = CharmBleManager.get(this)
-        if (!ble.isConnected) return
 
         if (!isPlaying || ctrl == null) {
             if (lastPlaying) {
                 lastPlaying = false
-                ble.syncVinylMediaAsync(null, playing = false)
+                if (ble.isConnected) ble.syncVinylMediaAsync(null, playing = false)
             }
+            val snap = JSONObject()
+                .put("type", "mediaDebug")
+                .put("playing", false)
+                .put("title", "")
+                .put("artist", "")
+            lastDebugSnapshot = snap
+            MainActivity.dispatchMediaDebug(snap)
             return
         }
 
@@ -111,12 +121,34 @@ class MediaSyncListenerService : NotificationListenerService() {
             lastKey = key
             lastPlaying = true
             val assets = VinylImaging.buildAssets(title, artist, art)
-            ble.syncVinylMediaAsync(assets, playing = true)
+            if (ble.isConnected) ble.syncVinylMediaAsync(assets, playing = true)
+
+            val snap = JSONObject()
+                .put("type", "mediaDebug")
+                .put("playing", true)
+                .put("title", title)
+                .put("artist", artist)
+                .put("accent", JSONArray(assets.accentRgb.toList()))
+                .put("text", JSONArray(assets.textRgb.toList()))
+                .put("coverBase64", encodeSmallPng(art))
+            lastDebugSnapshot = snap
+            MainActivity.dispatchMediaDebug(snap)
         }
+    }
+
+    private fun encodeSmallPng(art: Bitmap?): String {
+        if (art == null) return ""
+        val scaled = Bitmap.createScaledBitmap(art, 120, 120, true)
+        val baos = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.PNG, 90, baos)
+        if (scaled !== art) scaled.recycle()
+        return Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
     }
 
     companion object {
         @Volatile private var instance: MediaSyncListenerService? = null
+        @Volatile var lastDebugSnapshot: JSONObject? = null
+            private set
 
         fun requestSync() {
             instance?.let { svc ->

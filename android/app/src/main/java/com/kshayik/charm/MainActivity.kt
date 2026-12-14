@@ -2,10 +2,13 @@ package com.kshayik.charm
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.view.KeyEvent
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -22,6 +25,9 @@ class MainActivity : AppCompatActivity(), CharmBleManager.Listener {
 
     private lateinit var webView: WebView
     private lateinit var ble: CharmBleManager
+    private var volUpHeld = false
+    private var volDownHeld = false
+    private var comboTriggered = false
 
     private val permLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -29,6 +35,7 @@ class MainActivity : AppCompatActivity(), CharmBleManager.Listener {
         val ok = grants.values.all { it }
         if (ok) {
             ble.startConnectOrScan()
+            promptNotificationAccessIfMissing()
         } else {
             emitJs(JSONObject().put("type", "log").put("message", "Bluetooth permission is needed to connect"))
         }
@@ -37,6 +44,7 @@ class MainActivity : AppCompatActivity(), CharmBleManager.Listener {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        activeActivity = this
         window.statusBarColor = Color.parseColor("#0b0c11")
         window.navigationBarColor = Color.parseColor("#0b0c11")
 
@@ -68,6 +76,7 @@ class MainActivity : AppCompatActivity(), CharmBleManager.Listener {
                         onConnected(ble.deviceName)
                     }
                     emitJs(JSONObject().put("type", "musicSync"))
+                    MediaSyncListenerService.lastDebugSnapshot?.let { emitJs(it) }
                 }
             }
         }
@@ -75,15 +84,42 @@ class MainActivity : AppCompatActivity(), CharmBleManager.Listener {
         webView.loadUrl("https://appassets.androidplatform.net/assets/web/index.html")
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val code = event.keyCode
+        if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            val down = event.action == KeyEvent.ACTION_DOWN
+            val up = event.action == KeyEvent.ACTION_UP
+            if (code == KeyEvent.KEYCODE_VOLUME_UP) {
+                if (down) volUpHeld = true else if (up) volUpHeld = false
+            } else {
+                if (down) volDownHeld = true else if (up) volDownHeld = false
+            }
+            if (volUpHeld && volDownHeld) {
+                if (!comboTriggered) {
+                    comboTriggered = true
+                    emitJs(JSONObject().put("type", "togglePhoneDev"))
+                }
+                return true
+            }
+            if (!volUpHeld && !volDownHeld) {
+                comboTriggered = false
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onResume() {
         super.onResume()
+        activeActivity = this
         if (::webView.isInitialized) {
             emitJs(JSONObject().put("type", "musicSync"))
+            MediaSyncListenerService.requestSync()
         }
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        if (activeActivity === this) activeActivity = null
         ble.removeListener(this)
     }
 
@@ -103,8 +139,15 @@ class MainActivity : AppCompatActivity(), CharmBleManager.Listener {
         }
         if (missing.isEmpty()) {
             ble.startConnectOrScan()
+            promptNotificationAccessIfMissing()
         } else {
             permLauncher.launch(missing.toTypedArray())
+        }
+    }
+
+    private fun promptNotificationAccessIfMissing() {
+        if (!MediaSyncListenerService.hasAccess(this)) {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         }
     }
 
@@ -133,5 +176,13 @@ class MainActivity : AppCompatActivity(), CharmBleManager.Listener {
 
     override fun onLog(message: String) {
         emitJs(JSONObject().put("type", "log").put("message", message))
+    }
+
+    companion object {
+        @Volatile private var activeActivity: MainActivity? = null
+
+        fun dispatchMediaDebug(snapshot: JSONObject) {
+            activeActivity?.emitJs(snapshot)
+        }
     }
 }

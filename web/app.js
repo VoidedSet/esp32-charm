@@ -9,10 +9,6 @@ import { nameColor, randomHarmoniousPair } from './color-names.js';
 import { CharmBle } from './ble.js';
 import { SpotifyBridge } from './spotify.js';
 
-if (typeof HTMLElement !== 'undefined' && !Object.hasOwn(HTMLElement.prototype, 'popover')) {
-  import('https://unpkg.com/@oddbird/popover-polyfill@latest/dist/popover.min.js').catch(() => {});
-}
-
 const $ = (id) => document.getElementById(id);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const hexOf = ([r, g, b]) => '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('');
@@ -59,6 +55,7 @@ const ble = new CharmBle();
 const spotify = new SpotifyBridge();
 
 let cfg = loadLocalCfg() || defaultConfig();
+let charmName = loadCharmName();
 let activeExpr = EXPR_AUTO;
 let poseUntil = 0;
 let activeRare = -1;
@@ -73,7 +70,31 @@ let ringCanvas = null;
 let coverRgb565 = null;
 let ringBytes = null;
 let syncBusy = false;
-let pupilMode = 'both'; // 'both' | 'left' | 'right'
+
+// In-eye color wheel state
+let wheelMode = null; // null | 'eye' | 'pupil'
+let wheelZoom = 0;
+let wheelHsv = [36, 0.96, 0.98];
+let wheelCenter = { x: 0, y: 0, r: 60 }; // in heroStage coordinates relative to heroCanvas top-left
+let wheelDragging = false;
+let cachedWheelCanvas = null;
+let cachedWheelKey = '';
+
+function loadCharmName() {
+  try {
+    const n = (localStorage.getItem('charm.name.v1') || '').trim();
+    return n ? n.slice(0, 7) : '';
+  } catch {
+    return '';
+  }
+}
+
+function saveCharmName(name) {
+  const clean = (name || 'charm').trim().slice(0, 7) || 'charm';
+  charmName = clean;
+  try { localStorage.setItem('charm.name.v1', clean); } catch {}
+  updateConnUi();
+}
 
 function saveLocalCfg() {
   try { localStorage.setItem('charm.cfg.v1', JSON.stringify(cfg)); } catch {}
@@ -119,120 +140,197 @@ function pushConfig() {
   cfgTimer = setTimeout(() => ble.writeConfig(cfg).catch((e) => log(e.message)), 80);
 }
 
-// ---- Custom 2D Spectrum Color Picker Component ----
-function makeSpectrumPicker({ canvasId, knobId, hueId, prevId, onChange }) {
-  const canvas = $(canvasId);
-  const knob = $(knobId);
-  const hueSlider = $(hueId);
-  const prev = $(prevId);
-  const ctx = canvas.getContext('2d');
-  let hsv = [36, 0.96, 0.98];
+// ---- First-Launch Intro & Rename ----
+function showIntro(skipGreet = false) {
+  const overlay = $('introOverlay');
+  const txt = $('introText');
+  const form = $('introForm');
+  const input = $('introNameInput');
+  overlay.classList.remove('hidden', 'fade-out');
+  input.value = charmName || '';
 
-  function drawSv() {
-    const w = canvas.width, h = canvas.height;
-    ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = `hsl(${hsv[0]}, 100%, 50%)`;
-    ctx.fillRect(0, 0, w, h);
-
-    const whiteG = ctx.createLinearGradient(0, 0, w, 0);
-    whiteG.addColorStop(0, '#ffffff');
-    whiteG.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = whiteG;
-    ctx.fillRect(0, 0, w, h);
-
-    const blackG = ctx.createLinearGradient(0, 0, 0, h);
-    blackG.addColorStop(0, 'rgba(0,0,0,0)');
-    blackG.addColorStop(1, '#000000');
-    ctx.fillStyle = blackG;
-    ctx.fillRect(0, 0, w, h);
+  if (skipGreet) {
+    txt.textContent = 'CHARM';
+    txt.classList.add('show', 'charm-word');
+    form.classList.remove('hidden');
+    setTimeout(() => input.focus(), 60);
+    return;
   }
 
-  function refreshUi(rgb) {
-    knob.style.left = `${hsv[1] * 100}%`;
-    knob.style.top = `${(1 - hsv[2]) * 100}%`;
-    hueSlider.value = Math.round(hsv[0]);
-    prev.style.background = hexOf(rgb);
-  }
+  txt.textContent = 'hiiiii';
+  txt.classList.remove('show', 'charm-word');
+  form.classList.add('hidden');
 
-  function setRgb(rgb) {
-    hsv = rgbToHsv(rgb);
-    drawSv();
-    refreshUi(rgb);
-  }
-
-  function commitFromHsv() {
-    const rgb = hsvToRgb(hsv[0], hsv[1], hsv[2]);
-    refreshUi(rgb);
-    onChange(rgb);
-  }
-
-  function pickAt(e) {
-    const r = canvas.getBoundingClientRect();
-    hsv[1] = clamp((e.clientX - r.left) / r.width, 0, 1);
-    hsv[2] = clamp(1 - (e.clientY - r.top) / r.height, 0, 1);
-    commitFromHsv();
-  }
-
-  let dragging = false;
-  canvas.addEventListener('pointerdown', (e) => {
-    dragging = true;
-    canvas.setPointerCapture(e.pointerId);
-    pickAt(e);
-  });
-  canvas.addEventListener('pointermove', (e) => { if (dragging) pickAt(e); });
-  canvas.addEventListener('pointerup', () => { dragging = false; });
-  canvas.addEventListener('pointercancel', () => { dragging = false; });
-
-  hueSlider.addEventListener('input', () => {
-    hsv[0] = Number(hueSlider.value);
-    drawSv();
-    commitFromHsv();
-  });
-
-  return { setRgb };
+  requestAnimationFrame(() => txt.classList.add('show'));
+  setTimeout(() => {
+    txt.classList.remove('show');
+    setTimeout(() => {
+      txt.textContent = charmName ? charmName.toUpperCase() : 'CHARM';
+      txt.classList.add('show', 'charm-word');
+    }, 450);
+  }, 1350);
+  setTimeout(() => {
+    form.classList.remove('hidden');
+    input.focus();
+  }, 2400);
 }
 
-const bodyPicker = makeSpectrumPicker({
-  canvasId: 'svBody', knobId: 'knobBody', hueId: 'hueBody', prevId: 'prevBody',
-  onChange: (rgb) => { cfg.body = rgb; syncUi(); pushConfig(); },
+$('introForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  saveCharmName($('introNameInput').value);
+  const overlay = $('introOverlay');
+  overlay.classList.add('fade-out');
+  setTimeout(() => overlay.classList.add('hidden'), 500);
 });
 
-const pupilPicker = makeSpectrumPicker({
-  canvasId: 'svPupil', knobId: 'knobPupil', hueId: 'huePupil', prevId: 'prevPupil',
-  onChange: (rgb) => {
-    if (pupilMode === 'both') {
-      cfg.pupL = [...rgb];
-      cfg.pupR = [...rgb];
-    } else if (pupilMode === 'left') {
-      cfg.pupL = rgb;
-    } else {
-      cfg.pupR = rgb;
+// ---- Cached Offscreen Circular HSV Color Wheel ----
+function getColorWheelCanvas(radiusPx, value) {
+  const size = Math.max(48, Math.round(radiusPx * 2));
+  const vBucket = Math.round(value * 25) / 25;
+  const key = `${size}:${vBucket}`;
+  if (cachedWheelCanvas && cachedWheelKey === key) return cachedWheelCanvas;
+
+  const c = cachedWheelCanvas || document.createElement('canvas');
+  c.width = c.height = size;
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(size, size);
+  const d = img.data;
+  const half = size * 0.5;
+  const r2Max = half * half;
+
+  for (let y = 0; y < size; y++) {
+    const dy = y + 0.5 - half;
+    for (let x = 0; x < size; x++) {
+      const dx = x + 0.5 - half;
+      const dist2 = dx * dx + dy * dy;
+      if (dist2 > r2Max) continue;
+      const sat = Math.min(1, Math.sqrt(dist2) / half);
+      const deg = ((Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360;
+      const [r, g, b] = hsvToRgb(deg, sat, vBucket);
+      const o = (y * size + x) * 4;
+      d[o] = r; d[o + 1] = g; d[o + 2] = b; d[o + 3] = 255;
     }
-    syncUi();
-    pushConfig();
-  },
+  }
+  ctx.putImageData(img, 0, 0);
+  cachedWheelCanvas = c;
+  cachedWheelKey = key;
+  return c;
+}
+
+function openWheel(mode) {
+  if (swapAnim) return;
+  wheelMode = mode;
+  wheelHsv = rgbToHsv(mode === 'eye' ? cfg.body : cfg.pupL);
+  if (wheelHsv[2] < 0.12) wheelHsv[2] = 0.85;
+  $('wheelVal').value = String(Math.round(wheelHsv[2] * 100));
+  $('wheelRole').textContent = mode === 'eye' ? 'eye' : 'pupil';
+  $('wheelName').textContent = nameColor(mode === 'eye' ? cfg.body : cfg.pupL);
+  $('wheelHud').classList.remove('hidden');
+  $('calloutEye').style.pointerEvents = 'none';
+  $('calloutPupil').style.pointerEvents = 'none';
+  for (const m of miniDefs) m.el.style.pointerEvents = 'none';
+}
+
+function closeWheel() {
+  if (!wheelMode) return;
+  wheelMode = null;
+  wheelDragging = false;
+  $('wheelHud').classList.add('hidden');
+  $('calloutEye').style.pointerEvents = 'auto';
+  $('calloutPupil').style.pointerEvents = 'auto';
+  for (const m of miniDefs) m.el.style.pointerEvents = 'auto';
+}
+
+function applyWheelHsv() {
+  const rgb = hsvToRgb(wheelHsv[0], wheelHsv[1], wheelHsv[2]);
+  if (wheelMode === 'eye') {
+    cfg.body = rgb;
+  } else if (wheelMode === 'pupil') {
+    cfg.pupL = [...rgb];
+    cfg.pupR = [...rgb];
+  }
+  $('wheelName').textContent = nameColor(rgb);
+  syncUi();
+  pushConfig();
+}
+
+function pickWheelFromPointer(clientX, clientY) {
+  const rect = heroCanvas.getBoundingClientRect();
+  const lx = ((clientX - rect.left) / (rect.width || 1)) * layout.mainSize;
+  const ly = ((clientY - rect.top) / (rect.height || 1)) * layout.mainSize;
+  const dx = lx - wheelCenter.x;
+  const dy = ly - wheelCenter.y;
+  const dist = Math.hypot(dx, dy);
+  wheelHsv[0] = ((Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360;
+  wheelHsv[1] = clamp(dist / Math.max(12, wheelCenter.r), 0, 1);
+  applyWheelHsv();
+}
+
+$('wheelVal').addEventListener('input', (e) => {
+  wheelHsv[2] = Number(e.target.value) / 100;
+  applyWheelHsv();
 });
+$('btnWheelDone').addEventListener('click', closeWheel);
+
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (wheelMode) closeWheel();
+    if (!$('phoneVinylOverlay').classList.contains('hidden')) closePhoneVinyl();
+  }
+});
+
+// ---- Sync UI & Delayed 2-Color Moody Background ----
+function darkenForBg([r, g, b]) {
+  const dr = Math.round(r * 0.36);
+  const dg = Math.round(g * 0.36);
+  const db = Math.round(b * 0.36);
+  if (Math.max(dr, dg, db) < 22) return [22, 24, 34];
+  return [dr, dg, db];
+}
+
+let bgBody = darkenForBg(cfg.body);
+let bgPup = darkenForBg(cfg.pupL);
+let bgTargetBody = [...bgBody];
+let bgTargetPup = [...bgPup];
+let bgTimer = null;
+let bgLastCss = '';
+
+function applyBgCssVars() {
+  const c1 = `rgb(${Math.round(bgBody[0])},${Math.round(bgBody[1])},${Math.round(bgBody[2])})`;
+  const c2 = `rgb(${Math.round(bgPup[0])},${Math.round(bgPup[1])},${Math.round(bgPup[2])})`;
+  const key = `${c1}|${c2}`;
+  if (key === bgLastCss) return;
+  bgLastCss = key;
+  document.documentElement.style.setProperty('--bg-c1', c1);
+  document.documentElement.style.setProperty('--bg-c2', c2);
+}
+
+function scheduleBgTargets() {
+  clearTimeout(bgTimer);
+  bgTimer = setTimeout(() => {
+    bgTargetBody = darkenForBg(cfg.body);
+    bgTargetPup = darkenForBg(cfg.pupL);
+  }, 420);
+}
 
 function syncUi() {
   const bodyHex = hexOf(cfg.body);
-  const activePup = pupilMode === 'right' ? cfg.pupR : cfg.pupL;
-  const pupHex = hexOf(activePup);
+  const pupHex = hexOf(cfg.pupL);
   const eyeName = nameColor(cfg.body);
-  const pupName = sameRgb(cfg.pupL, cfg.pupR)
-    ? nameColor(cfg.pupL)
-    : `${nameColor(cfg.pupL)} / ${nameColor(cfg.pupR)}`;
+  const pupName = nameColor(cfg.pupL);
 
   $('swatchEye').style.background = bodyHex;
   $('lblEyeName').textContent = eyeName;
-  $('popEyeName').textContent = eyeName;
 
   $('swatchPupil').style.background = pupHex;
   $('lblPupilName').textContent = pupName;
-  $('popPupilName').textContent = pupName;
 
-  document.documentElement.style.setProperty('--orb-c1', bodyHex);
-  document.documentElement.style.setProperty('--orb-c2', pupHex);
   document.documentElement.style.setProperty('--accent', bodyHex);
+  scheduleBgTargets();
+
+  if (ble.connected) {
+    $('btnConnect').style.color = bodyHex;
+  }
 
   const otherShapes = [0, 1, 2, 3].filter((s) => s !== cfg.shape);
   const currentSet = new Set(miniDefs.map((m) => m.shape));
@@ -242,26 +340,15 @@ function syncUi() {
     m.el.setAttribute('aria-label', `Switch to ${SHAPES[m.shape]} pupils`);
   });
 
-  if (pupilMode === 'both' && !sameRgb(cfg.pupL, cfg.pupR)) pupilMode = 'left';
-  for (const b of $('pupilModeSeg').children) {
-    b.classList.toggle('active', b.dataset.mode === pupilMode);
-  }
-
-  bodyPicker.setRgb(cfg.body);
-  pupilPicker.setRgb(activePup);
-
   if (isDevMode) syncDevUi();
 }
 
 function updateConnUi() {
   const on = ble.connected;
-  $('connDot').classList.toggle('on', on);
-  $('btnConnectLabel').textContent = on ? (ble.deviceName || 'charm') : 'charm';
-  if (ble.isNative) {
-    const permOk = Boolean(window.CharmNative?.hasNotificationAccess?.());
-    $('btnMusicPerm').classList.toggle('hidden', permOk);
-    $('musicDot').classList.toggle('on', permOk);
-  }
+  const label = charmName || 'charm';
+  const btn = $('btnConnect');
+  btn.textContent = label;
+  btn.style.color = on ? hexOf(cfg.body) : '#ffffff';
   const badge = $('modeBadge');
   if (badge) {
     const showVinyl = on ? deviceMode === 1 : playing;
@@ -270,7 +357,36 @@ function updateConnUi() {
   }
 }
 
-// ---- 3D Spherical Hero Blob & Orbiting Mini-Blobs ----
+// ---- Cached Layout Measurements (zero per-frame DOM reflow!) ----
+const layout = {
+  stageW: 1280, stageH: 800,
+  winW: 1280, winH: 800,
+  mainSize: 360, miniSize: 70,
+  eyeW: 110, eyeH: 28,
+  pupW: 110, pupH: 28,
+};
+
+function measureLayout() {
+  layout.winW = window.innerWidth;
+  layout.winH = window.innerHeight;
+  layout.stageW = $('heroStage').clientWidth || layout.winW;
+  layout.stageH = $('heroStage').clientHeight || layout.winH;
+  layout.mainSize = Math.max(170, $('blobFrame').offsetWidth || 260);
+  layout.miniSize = Math.max(42, miniDefs[0].el.offsetWidth || 56);
+  layout.eyeW = $('calloutEye').offsetWidth || 110;
+  layout.eyeH = $('calloutEye').offsetHeight || 28;
+  layout.pupW = $('calloutPupil').offsetWidth || 110;
+  layout.pupH = $('calloutPupil').offsetHeight || 28;
+}
+
+if (typeof ResizeObserver !== 'undefined') {
+  const ro = new ResizeObserver(measureLayout);
+  ro.observe($('heroStage'));
+  ro.observe($('blobFrame'));
+}
+window.addEventListener('resize', measureLayout, { passive: true });
+
+// ---- 3D Spherical Blob Renderer ----
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const pointer = { x: 0, y: 0, active: false, at: -1e9 };
 
@@ -279,16 +395,24 @@ window.addEventListener('pointermove', (e) => {
   pointer.y = e.clientY;
   pointer.active = true;
   pointer.at = performance.now();
+  if (wheelDragging && wheelMode) pickWheelFromPointer(e.clientX, e.clientY);
 }, { passive: true });
 
-window.addEventListener('pointerdown', (e) => {
-  pointer.x = e.clientX;
-  pointer.y = e.clientY;
-  pointer.active = true;
-  pointer.at = performance.now();
+window.addEventListener('pointerup', () => {
+  wheelDragging = false;
 }, { passive: true });
 
-function drawSphereBlob(ctx, size, yaw, pitch, blinkT, smile, pokeSquash, bodyRgb, pupLRgb, pupRRgb, shape, anchorsOut) {
+window.addEventListener('pointercancel', () => {
+  wheelDragging = false;
+}, { passive: true });
+
+function drawSphereBlob(
+  ctx, size,
+  irisYaw, irisPitch, pupYaw, pupPitch,
+  blinkT, smile, pokeSquash, pupBreath,
+  bodyRgb, pupLRgb, pupRRgb, shape,
+  anchorsOut, activeWheelMode,
+) {
   const cx = size / 2;
   const cy = size / 2;
   const R = size * 0.49;
@@ -298,51 +422,54 @@ function drawSphereBlob(ctx, size, yaw, pitch, blinkT, smile, pokeSquash, bodyRg
   ctx.translate(cx, cy);
   ctx.scale(1 + pokeSquash * 0.09, 1 - pokeSquash * 0.09);
 
-  // Pure matte obsidian black sphere (no edge shading or rim glow)
+  // Pure matte obsidian black sphere
   ctx.beginPath();
   ctx.arc(0, 0, R, 0, Math.PI * 2);
   ctx.fillStyle = '#000000';
   ctx.fill();
   ctx.clip();
 
-  const pitchCos = Math.cos(pitch);
-  const open = clamp(1 - 0.94 * blinkT, 0.06, 1);
+  const pitchCos = Math.cos(irisPitch);
 
   const eyeDefs = [
-    { isLeft: true,  baseLat: -0.46, pupRgb: pupLRgb },
-    { isLeft: false, baseLat:  0.46, pupRgb: pupRRgb },
+    { isLeft: true,  baseLat: -0.45, pupRgb: pupLRgb },
+    { isLeft: false, baseLat:  0.45, pupRgb: pupRRgb },
   ];
 
-  const baseRx = R * 0.405;
-  const baseRy = R * 0.435;
+  const baseRx = R * 0.395;
+  const baseRy = R * 0.43;
   const pd = PUPILS[shape] || PUPILS[1];
 
   for (const ed of eyeDefs) {
     const side = ed.isLeft ? 1 : -1;
-    const lon = ed.baseLat + yaw * 0.82;
-    const lat = pitch * 0.72;
+    const isRightWheelEye = activeWheelMode === 'eye' && !ed.isLeft;
+    const isRightWheelPupil = activeWheelMode === 'pupil' && !ed.isLeft;
+    // Keep the wheel eye open while letting the other eye blink naturally!
+    const eyeBlink = (isRightWheelEye || isRightWheelPupil) ? 0 : blinkT;
+    const open = clamp(1 - 0.94 * eyeBlink, 0.06, 1);
 
-    // Project eye center onto unit sphere
+    // Clamp lon & lat so eyes never roll onto the invisible back of the sphere
+    const lon = clamp(ed.baseLat + irisYaw * 0.72, -0.72, 0.72);
+    const lat = clamp(irisPitch * 0.65, -0.30, 0.30);
+
     const sx = Math.sin(lon) * Math.cos(lat);
     const sy = Math.sin(lat);
     const sz = Math.cos(lon) * Math.cos(lat);
 
-    const ex = sx * R * 1.0;
-    const ey = sy * R * 0.88;
+    const ex = sx * R * 0.96;
+    const ey = sy * R * 0.86;
 
-    // 3D foreshortening as eye curves around the sphere edge
-    const foreshortenX = clamp(Math.pow(Math.max(0.18, sz), 0.78), 0.24, 1);
-    const foreshortenY = clamp(0.86 + 0.14 * pitchCos, 0.72, 1);
+    const foreshortenX = clamp(Math.pow(Math.max(0.32, sz), 0.72), 0.38, 1);
+    const foreshortenY = clamp(0.88 + 0.12 * pitchCos, 0.76, 1);
     const rx = baseRx * foreshortenX;
     const ry = baseRy * foreshortenY * open;
-    const bodyTilt = -side * 0.11 + yaw * 0.14 * sy + pitch * 0.08 * sx;
+    const bodyTilt = -side * 0.10 + irisYaw * 0.12 * sy + irisPitch * 0.06 * sx;
 
     ctx.save();
     ctx.translate(ex, ey);
     ctx.rotate(bodyTilt);
 
-    if (blinkT > 0.82) {
-      // Curved sleepy blink arc (like reference closed eyes)
+    if (eyeBlink > 0.82) {
       ctx.beginPath();
       ctx.moveTo(-rx * 0.88, 0);
       ctx.quadraticCurveTo(0, baseRy * 0.36, rx * 0.88, 0);
@@ -354,11 +481,35 @@ function drawSphereBlob(ctx, size, yaw, pitch, blinkT, smile, pokeSquash, bodyRg
       // Outer eye iris
       ctx.beginPath();
       ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fillStyle = hexOf(bodyRgb);
-      ctx.fill();
+      if (isRightWheelEye) {
+        ctx.save();
+        ctx.clip();
+        const wheelR = Math.max(rx, ry);
+        const wc = getColorWheelCanvas(wheelR, wheelHsv[2]);
+        ctx.drawImage(wc, -rx, -ry, rx * 2, ry * 2);
 
-      // Smile cheek curve at bottom if poked / happy
-      if (smile > 0.05) {
+        // Reticle dot on the eye wheel
+        const ang = (wheelHsv[0] * Math.PI) / 180;
+        const kx = Math.cos(ang) * wheelHsv[1] * rx;
+        const ky = Math.sin(ang) * wheelHsv[1] * ry;
+        ctx.beginPath();
+        ctx.arc(kx, ky, Math.max(5, rx * 0.12), 0, Math.PI * 2);
+        ctx.fillStyle = hexOf(bodyRgb);
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+        ctx.restore();
+
+        if (anchorsOut) {
+          wheelCenter = { x: cx + ex, y: cy + ey, r: wheelR * 0.92 };
+        }
+      } else {
+        ctx.fillStyle = hexOf(bodyRgb);
+        ctx.fill();
+      }
+
+      if (smile > 0.05 && !isRightWheelEye && !isRightWheelPupil) {
         ctx.save();
         ctx.clip();
         ctx.fillStyle = '#000000';
@@ -368,38 +519,62 @@ function drawSphereBlob(ctx, size, yaw, pitch, blinkT, smile, pokeSquash, bodyRg
         ctx.restore();
       }
 
-      // Clip pupil inside the foreshortened iris
-      ctx.save();
-      ctx.beginPath();
-      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-      ctx.clip();
+      // Pupil (skip drawing pupil over the eye-wheel so the whole right eye is the clean wheel)
+      if (!isRightWheelEye) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+        ctx.clip();
 
-      const pupParallaxX = Math.sin(yaw) * rx * 0.36;
-      const pupParallaxY = Math.sin(pitch) * ry * 0.34;
-      const ppx = side * pd.u * rx * 0.72 + pupParallaxX;
-      const ppy = pd.v * ry * 0.72 + pupParallaxY;
-      const prx = pd.rxF * rx;
-      const pry = pd.round ? prx : pd.ryF * ry;
+        // Independent pupil parallax & micro-saccade inside the eye
+        const pupParallaxX = Math.sin(pupYaw) * rx * 0.54;
+        const pupParallaxY = Math.sin(pupPitch) * ry * 0.52;
+        const ppx = isRightWheelPupil ? pupParallaxX * 0.35 : (side * pd.u * rx * 0.68 + pupParallaxX);
+        const ppy = isRightWheelPupil ? pupParallaxY * 0.35 : (pd.v * ry * 0.68 + pupParallaxY);
+        const prx = isRightWheelPupil ? rx * 0.68 : pd.rxF * rx * pupBreath;
+        const pry = isRightWheelPupil ? rx * 0.68 : (pd.round ? prx : pd.ryF * ry * pupBreath);
 
-      ctx.translate(ppx, ppy);
-      ctx.rotate(side * pd.tilt);
-      ctx.beginPath();
-      ctx.ellipse(0, 0, prx, pry, 0, 0, Math.PI * 2);
-      ctx.fillStyle = hexOf(ed.pupRgb);
-      ctx.fill();
-      ctx.restore();
+        ctx.translate(ppx, ppy);
+        if (!isRightWheelPupil) ctx.rotate(side * pd.tilt);
+
+        if (isRightWheelPupil) {
+          const wc = getColorWheelCanvas(prx, wheelHsv[2]);
+          ctx.drawImage(wc, -prx, -pry, prx * 2, pry * 2);
+
+          const ang = (wheelHsv[0] * Math.PI) / 180;
+          const kx = Math.cos(ang) * wheelHsv[1] * prx;
+          const ky = Math.sin(ang) * wheelHsv[1] * pry;
+          ctx.beginPath();
+          ctx.arc(kx, ky, Math.max(4.5, prx * 0.14), 0, Math.PI * 2);
+          ctx.fillStyle = hexOf(ed.pupRgb);
+          ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = '#ffffff';
+          ctx.stroke();
+
+          if (anchorsOut) {
+            wheelCenter = { x: cx + ex + ppx, y: cy + ey + ppy, r: prx };
+          }
+        } else {
+          ctx.beginPath();
+          ctx.ellipse(0, 0, prx, pry, 0, 0, Math.PI * 2);
+          ctx.fillStyle = hexOf(ed.pupRgb);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
     }
 
     ctx.restore();
 
     if (anchorsOut) {
-      const pupAx = cx + ex + (side * pd.u * rx * 0.72 + Math.sin(yaw) * rx * 0.36) * 0.45;
-      const pupAy = cy + ey + (pd.v * ry * 0.72 + Math.sin(pitch) * ry * 0.34) * 0.45;
+      const pupAx = cx + ex + (side * pd.u * rx * 0.68 + Math.sin(pupYaw) * rx * 0.54) * 0.5;
+      const pupAy = cy + ey + (pd.v * ry * 0.68 + Math.sin(pupPitch) * ry * 0.52) * 0.5;
       if (ed.isLeft) {
-        anchorsOut.leftEye = { x: cx + ex - rx * 0.62, y: cy + ey - ry * 0.32 };
+        anchorsOut.leftEye = { x: cx + ex - rx * 0.62, y: cy + ey - ry * 0.30 };
         anchorsOut.leftPupil = { x: pupAx, y: pupAy };
       } else {
-        anchorsOut.rightEye = { x: cx + ex + rx * 0.62, y: cy + ey - ry * 0.32 };
+        anchorsOut.rightEye = { x: cx + ex + rx * 0.62, y: cy + ey - ry * 0.30 };
         anchorsOut.rightPupil = { x: pupAx, y: pupAy };
       }
     }
@@ -410,7 +585,10 @@ function drawSphereBlob(ctx, size, yaw, pitch, blinkT, smile, pokeSquash, bodyRg
 const heroCanvas = $('heroBlob');
 const heroCtx = heroCanvas.getContext('2d');
 const heroState = {
-  yaw: 0, pitch: 0, targetYaw: 0, targetPitch: 0,
+  irisYaw: 0, irisPitch: 0,
+  pupYaw: 0, pupPitch: 0,
+  targetYaw: 0, targetPitch: 0,
+  pupMicroX: 0, pupMicroY: 0, pupMicroAt: 0, pupMicroNext: 900,
   glanceAt: 0, glanceNext: 1400,
   blinkAt: -1e4, blinkNext: 2200,
   pokeAt: -1e4,
@@ -429,7 +607,7 @@ miniDefs.forEach((m, idx) => {
   const triggerSwap = (e) => {
     e.preventDefault();
     e.stopPropagation();
-    if (swapAnim) return;
+    if (swapAnim || wheelMode) return;
     const pickedShape = m.shape;
     const prevMainShape = cfg.shape;
     cfg.shape = pickedShape;
@@ -459,9 +637,46 @@ miniDefs.forEach((m, idx) => {
   });
 });
 
-heroCanvas.addEventListener('pointerdown', () => {
+// Pointer down on hero canvas: either drag color wheel or tap to poke (or open pupil wheel if clicking pupil)
+heroCanvas.addEventListener('pointerdown', (e) => {
+  pointer.x = e.clientX;
+  pointer.y = e.clientY;
+  pointer.active = true;
+  pointer.at = performance.now();
+
+  if (wheelMode) {
+    e.stopPropagation();
+    const rect = heroCanvas.getBoundingClientRect();
+    const lx = ((e.clientX - rect.left) / (rect.width || 1)) * layout.mainSize;
+    const ly = ((e.clientY - rect.top) / (rect.height || 1)) * layout.mainSize;
+    if (Math.hypot(lx - wheelCenter.x, ly - wheelCenter.y) <= wheelCenter.r * 1.32) {
+      wheelDragging = true;
+      heroCanvas.setPointerCapture?.(e.pointerId);
+      pickWheelFromPointer(e.clientX, e.clientY);
+    } else {
+      closeWheel();
+    }
+    return;
+  }
+
   heroState.pokeAt = performance.now();
-  if (ble.connected) ble.wake().catch((e) => log(e.message));
+  if (ble.connected) ble.wake().catch((err) => log(err.message));
+});
+
+// Tapping outside the face/HUD dismisses the color wheel cleanly
+$('stage').addEventListener('pointerdown', (e) => {
+  if (!wheelMode) return;
+  if (e.target === heroCanvas || $('wheelHud').contains(e.target)) return;
+  closeWheel();
+});
+
+$('calloutEye').addEventListener('click', (e) => {
+  e.stopPropagation();
+  openWheel('eye');
+});
+$('calloutPupil').addEventListener('click', (e) => {
+  e.stopPropagation();
+  openWheel('pupil');
 });
 
 let calloutHovered = false;
@@ -471,14 +686,32 @@ for (const el of [$('calloutEye'), $('calloutPupil')]) {
 }
 
 let calloutAngle = -2.35;
+let currentLineSide = -1; // -1 = eye on left, +1 = eye on right
+let lineSwitchAlpha = 1;
+let lineFadingOut = false;
+let wheelZoomSmooth = 0;
 
 const blinkCurve = (b) => (b < 80 ? (b / 80) * 0.95 : b < 200 ? (1 - (b - 80) / 120) * 0.95 : 0);
 
-function updateLeaderLines(anchors, stageW, stageH, mainSize, floatX, floatY, rotRad, eyePos, pupilPos) {
-  const halfStageX = stageW * 0.5;
-  const halfStageY = stageH * 0.5;
-  const halfMain = mainSize * 0.5;
+function updateLeaderLines(anchors, floatX, floatY, rotRad, eyePos, pupilPos, dt) {
+  const halfStageX = layout.stageW * 0.5;
+  const halfStageY = layout.stageH * 0.5;
+  const halfMain = layout.mainSize * 0.5;
   const cosR = Math.cos(rotRad), sinR = Math.sin(rotRad);
+
+  const desiredSide = eyePos.x < 0 ? -1 : 1;
+  if (desiredSide !== currentLineSide && !lineFadingOut) {
+    lineFadingOut = true;
+  }
+  if (lineFadingOut) {
+    lineSwitchAlpha = Math.max(0, lineSwitchAlpha - dt * 7.5);
+    if (lineSwitchAlpha <= 0.02) {
+      currentLineSide = desiredSide;
+      lineFadingOut = false;
+    }
+  } else if (lineSwitchAlpha < 1) {
+    lineSwitchAlpha = Math.min(1, lineSwitchAlpha + dt * 6.5);
+  }
 
   const mapAnchor = (pt) => {
     const lx = pt.x - halfMain;
@@ -489,15 +722,13 @@ function updateLeaderLines(anchors, stageW, stageH, mainSize, floatX, floatY, ro
     };
   };
 
-  const placeLine = (lineId, startPt, pos, calloutEl) => {
+  const placeLine = (lineId, startPt, pos, cw, ch) => {
     const tx = halfStageX + pos.x;
     const ty = halfStageY + pos.y;
     const dx = tx - startPt.x;
     const dy = ty - startPt.y;
     const dist = Math.hypot(dx, dy) || 1;
-    const cw = calloutEl.offsetWidth || 100;
-    const ch = calloutEl.offsetHeight || 28;
-    const stopGap = Math.min(dist * 0.42, Math.hypot(cw * 0.42 * (dx / dist), ch * 0.72 * (dy / dist)) + 14);
+    const stopGap = Math.min(dist * 0.42, Math.hypot(cw * 0.44 * (dx / dist), ch * 0.72 * (dy / dist)) + 14);
     const x2 = tx - (dx / dist) * stopGap;
     const y2 = ty - (dy / dist) * stopGap;
 
@@ -508,13 +739,12 @@ function updateLeaderLines(anchors, stageW, stageH, mainSize, floatX, floatY, ro
     line.setAttribute('y2', y2.toFixed(1));
   };
 
-  // Switch eyes dynamically based on which side of the sphere the callouts sit on -> never criss-cross!
-  const eyeOnLeft = eyePos.x < 0;
+  const eyeOnLeft = currentLineSide < 0;
   const eyeAnchor = eyeOnLeft ? anchors.leftEye : anchors.rightEye;
   const pupAnchor = eyeOnLeft ? anchors.rightPupil : anchors.leftPupil;
 
-  if (eyeAnchor) placeLine('lineEye', mapAnchor(eyeAnchor), eyePos, $('calloutEye'));
-  if (pupAnchor) placeLine('linePupil', mapAnchor(pupAnchor), pupilPos, $('calloutPupil'));
+  if (eyeAnchor) placeLine('lineEye', mapAnchor(eyeAnchor), eyePos, layout.eyeW, layout.eyeH);
+  if (pupAnchor) placeLine('linePupil', mapAnchor(pupAnchor), pupilPos, layout.pupW, layout.pupH);
 }
 
 let lastHeroT = performance.now();
@@ -523,41 +753,75 @@ function tickHero(now) {
   lastHeroT = now;
   const tSec = now / 1000;
 
-  // Use invariant layout widths (never getBoundingClientRect!) so scale() animations never corrupt math
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const stageEl = $('heroStage');
-  const stageW = stageEl.clientWidth || window.innerWidth;
-  const stageH = stageEl.clientHeight || window.innerHeight;
-  const mainSize = Math.max(200, $('blobFrame').offsetWidth || 300);
-  const miniSize = Math.max(48, miniDefs[0].el.offsetWidth || 68);
+  const isMobile = layout.winW <= 600;
+  const dpr = Math.min(isMobile ? 1.5 : 2, window.devicePixelRatio || 1);
+  const mainSize = layout.mainSize;
+  const miniSize = layout.miniSize;
 
-  if (heroCanvas.width !== Math.round(mainSize * dpr)) {
-    heroCanvas.width = heroCanvas.height = Math.round(mainSize * dpr);
+  const targetCanvasPx = Math.round(mainSize * dpr);
+  if (heroCanvas.width !== targetCanvasPx) {
+    heroCanvas.width = heroCanvas.height = targetCanvasPx;
   }
   heroCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-  const pointerLive = pointer.active && (now - pointer.at) < 4200;
-  if (pointerLive) {
-    const cx = window.innerWidth * 0.5;
-    const cy = window.innerHeight * 0.5;
-    const dx = (pointer.x - cx) / Math.max(140, window.innerWidth * 0.34);
-    const dy = (pointer.y - cy) / Math.max(140, window.innerHeight * 0.34);
-    heroState.targetYaw = clamp(dx, -1, 1) * 0.62;
-    heroState.targetPitch = clamp(dy, -1, 1) * 0.42;
+  // Smoothly ease the 2-color darker moody background toward delayed targets
+  const bgK = 1 - Math.exp(-dt * 1.8);
+  for (let i = 0; i < 3; i++) {
+    bgBody[i] += (bgTargetBody[i] - bgBody[i]) * bgK;
+    bgPup[i] += (bgTargetPup[i] - bgPup[i]) * bgK;
+  }
+  applyBgCssVars();
+
+  // Smooth zoom transition for in-eye color wheel
+  const targetZoom = wheelMode ? 1 : 0;
+  const zk = 1 - Math.pow(1 - 0.18, dt * 60);
+  wheelZoomSmooth += (targetZoom - wheelZoomSmooth) * zk;
+
+  const pointerLive = !wheelDragging && pointer.active && (now - pointer.at) < 4200;
+  if (wheelDragging) {
+    heroState.targetYaw = 0;
+    heroState.targetPitch = 0;
+  } else if (pointerLive) {
+    const cx = layout.winW * 0.5;
+    const cy = layout.winH * 0.5;
+    const dx = (pointer.x - cx) / Math.max(140, layout.winW * 0.34);
+    const dy = (pointer.y - cy) / Math.max(140, layout.winH * 0.34);
+    const gazeAtten = wheelMode ? 0.55 : 1;
+    // Clamped so eyes never roll onto invisible back of sphere
+    heroState.targetYaw = clamp(dx, -1, 1) * 0.34 * gazeAtten;
+    heroState.targetPitch = clamp(dy, -1, 1) * 0.26 * gazeAtten;
   } else if (!reduceMotion && now - heroState.glanceAt > heroState.glanceNext) {
     heroState.glanceAt = now;
     heroState.glanceNext = 1200 + Math.random() * 2400;
     const center = Math.random() < 0.35;
-    heroState.targetYaw = center ? 0 : (Math.random() * 2 - 1) * 0.46;
-    heroState.targetPitch = center ? 0 : (Math.random() * 2 - 1) * 0.24;
+    const glanceAtten = wheelMode ? 0.45 : 1;
+    heroState.targetYaw = center ? 0 : (Math.random() * 2 - 1) * 0.30 * glanceAtten;
+    heroState.targetPitch = center ? 0 : (Math.random() * 2 - 1) * 0.18 * glanceAtten;
   }
 
-  const swayYaw = reduceMotion ? 0 : Math.sin(tSec * 0.7) * 0.055;
-  const swayPitch = reduceMotion ? 0 : Math.cos(tSec * 0.9) * 0.04;
+  // Independent pupil micro-saccades (keep alive during color wheel unless actively dragging)
+  if (!wheelDragging && !reduceMotion && now > heroState.pupMicroNext) {
+    heroState.pupMicroAt = now;
+    heroState.pupMicroNext = now + 750 + Math.random() * 1650;
+    const rest = Math.random() < 0.4;
+    const microAtten = wheelMode ? 0.5 : 1;
+    heroState.pupMicroX = rest ? 0 : (Math.random() * 2 - 1) * 0.085 * microAtten;
+    heroState.pupMicroY = rest ? 0 : (Math.random() * 2 - 1) * 0.065 * microAtten;
+  } else if (wheelDragging) {
+    heroState.pupMicroX = 0;
+    heroState.pupMicroY = 0;
+  }
 
-  const k = 1 - Math.pow(1 - 0.16, dt * 60);
-  heroState.yaw += (heroState.targetYaw - heroState.yaw) * k;
-  heroState.pitch += (heroState.targetPitch - heroState.pitch) * k;
+  const swayAtten = wheelDragging ? 0.2 : (wheelMode ? 0.65 : 1);
+  const swayYaw = reduceMotion ? 0 : Math.sin(tSec * 0.7) * 0.045 * swayAtten;
+  const swayPitch = reduceMotion ? 0 : Math.cos(tSec * 0.9) * 0.032 * swayAtten;
+
+  const kIris = 1 - Math.pow(1 - 0.11, dt * 60);
+  const kPup = 1 - Math.pow(1 - 0.26, dt * 60);
+  heroState.irisYaw += (heroState.targetYaw - heroState.irisYaw) * kIris;
+  heroState.irisPitch += (heroState.targetPitch - heroState.irisPitch) * kIris;
+  heroState.pupYaw += (heroState.targetYaw + heroState.pupMicroX - heroState.pupYaw) * kPup;
+  heroState.pupPitch += (heroState.targetPitch + heroState.pupMicroY - heroState.pupPitch) * kPup;
 
   let blink = 0;
   if (!reduceMotion) {
@@ -569,19 +833,23 @@ function tickHero(now) {
   }
 
   const pokeElapsed = (now - heroState.pokeAt) / 1000;
-  const pokeActive = pokeElapsed >= 0 && pokeElapsed < 1.1;
+  const pokeActive = !wheelMode && pokeElapsed >= 0 && pokeElapsed < 1.1;
   const pokeSquash = pokeActive ? Math.sin(pokeElapsed * Math.PI * 3.5) * Math.exp(-pokeElapsed * 3.2) : 0;
   const smile = pokeActive ? Math.sin(Math.min(1, pokeElapsed / 1.1) * Math.PI) : 0;
+  const pupBreath = reduceMotion ? 1 : (1 + 0.045 * Math.sin(tSec * 2.1));
 
+  // Keep gentle floating & breathing alive when zoomed in for color wheel!
+  const floatAtten = 1 - 0.45 * wheelZoomSmooth;
   let mainFloatX = 0, mainFloatY = 0, mainRotDeg = 0;
   if (!reduceMotion) {
-    mainFloatX = Math.sin(tSec * 0.92) * 6;
-    mainFloatY = Math.sin(tSec * 1.38) * 7;
-    mainRotDeg = Math.sin(tSec * 0.74) * 3.2;
+    mainFloatX = Math.sin(tSec * 0.92) * 5.5 * floatAtten;
+    mainFloatY = Math.sin(tSec * 1.38) * 6.5 * floatAtten;
+    mainRotDeg = Math.sin(tSec * 0.74) * 3.0 * floatAtten;
   }
 
   const blobR = mainSize * 0.5;
-  const orbitR = blobR * 1.26;
+  const portraitMode = layout.stageW < layout.stageH * 0.82;
+  const orbitR = blobR * (portraitMode ? 1.38 : 1.28);
   const ratio = miniSize / mainSize;
   const invRatio = mainSize / miniSize;
 
@@ -596,7 +864,6 @@ function tickHero(now) {
       miniDefs[done.idx].el.style.zIndex = '2';
       $('blobFrame').style.zIndex = '2';
       $('leaderSvg').style.opacity = '1';
-      heroState.pokeAt = now - 80;
       syncUi();
     }
   }
@@ -605,16 +872,23 @@ function tickHero(now) {
   const mainRenderShape = swapAnim ? swapAnim.prevMainShape : cfg.shape;
   drawSphereBlob(
     heroCtx, mainSize,
-    heroState.yaw + swayYaw, heroState.pitch + swayPitch, blink, smile, pokeSquash,
-    cfg.body, cfg.pupL, cfg.pupR, mainRenderShape, anchors,
+    heroState.irisYaw + swayYaw, heroState.irisPitch + swayPitch,
+    heroState.pupYaw + swayYaw, heroState.pupPitch + swayPitch,
+    blink, smile, pokeSquash, pupBreath,
+    cfg.body, cfg.pupL, cfg.pupR, mainRenderShape,
+    anchors, wheelMode,
   );
 
-  // Compute & position orbiting 3 mini-blobs
+  // Orbiting 3 mini-blobs: stay moving, gently dimmed out of spotlight during wheelMode!
+  const miniSpotOpacity = 1 - 0.72 * wheelZoomSmooth;
+  const calloutFade = clamp(1 - wheelZoomSmooth * 1.4, 0, 1);
+  const miniAngles = [];
   for (let idx = 0; idx < miniDefs.length; idx++) {
     const m = miniDefs[idx];
     const ang = m.offset + (reduceMotion ? 0 : tSec * 0.28);
-    const relFloatX = reduceMotion ? 0 : Math.sin(tSec * 1.55 + idx * 2.1) * 5;
-    const relFloatY = reduceMotion ? 0 : Math.cos(tSec * 1.35 + idx * 1.7) * 5;
+    miniAngles.push(ang);
+    const relFloatX = reduceMotion ? 0 : Math.sin(tSec * 1.55 + idx * 2.1) * 4.5;
+    const relFloatY = reduceMotion ? 0 : Math.cos(tSec * 1.35 + idx * 1.7) * 4.5;
     const ox = mainFloatX * 0.35 + Math.cos(ang) * orbitR + relFloatX;
     const oy = mainFloatY * 0.35 + Math.sin(ang) * orbitR + relFloatY;
     m.x = ox;
@@ -623,8 +897,9 @@ function tickHero(now) {
     let drawX = ox, drawY = oy, drawScale = 1;
     let mRot = reduceMotion ? 0 : Math.sin(tSec * 1.15 + idx * 1.9) * 5;
     let renderShape = m.shape;
+    const isSwappingMini = Boolean(swapAnim && swapAnim.idx === idx);
 
-    if (swapAnim && swapAnim.idx === idx) {
+    if (isSwappingMini) {
       const dx = mainFloatX - swapAnim.fromX;
       const dy = mainFloatY - swapAnim.fromY;
       const len = Math.hypot(dx, dy) || 1;
@@ -637,26 +912,32 @@ function tickHero(now) {
       renderShape = swapAnim.fromShape;
     }
 
+    m.el.style.opacity = miniSpotOpacity.toFixed(2);
     m.el.style.transform = `translate3d(${drawX.toFixed(1)}px, ${drawY.toFixed(1)}px, 0) scale(${drawScale.toFixed(3)}) rotate(${mRot.toFixed(2)}deg)`;
 
     const mc = m.el.querySelector('canvas');
     const mg = mc.getContext('2d');
+    const miniRes = isSwappingMini ? 180 : 120;
+    if (mc.width !== miniRes) mc.width = mc.height = miniRes;
     let ty = 0, tp = 0;
     if (pointerLive) {
-      const mxAbs = window.innerWidth * 0.5 + ox;
-      const myAbs = window.innerHeight * 0.5 + oy;
-      ty = clamp((pointer.x - mxAbs) / 240, -1, 1) * 0.52;
-      tp = clamp((pointer.y - myAbs) / 240, -1, 1) * 0.36;
+      const mxAbs = layout.winW * 0.5 + ox;
+      const myAbs = layout.winH * 0.5 + oy;
+      ty = clamp((pointer.x - mxAbs) / 240, -1, 1) * 0.34;
+      tp = clamp((pointer.y - myAbs) / 240, -1, 1) * 0.26;
     } else {
-      ty = Math.sin(tSec * 1.1 + m.offset) * 0.25;
-      tp = Math.cos(tSec * 0.9 + m.offset) * 0.16;
+      ty = Math.sin(tSec * 1.1 + m.offset) * 0.22;
+      tp = Math.cos(tSec * 0.9 + m.offset) * 0.14;
     }
-    m.yaw += (ty - m.yaw) * k;
-    m.pitch += (tp - m.pitch) * k;
+    const km = 1 - Math.pow(1 - 0.14, dt * 60);
+    m.yaw += (ty - m.yaw) * km;
+    m.pitch += (tp - m.pitch) * km;
     const mb = reduceMotion ? 0 : blinkCurve((now + m.blinkOffset) % 3600);
-    drawSphereBlob(mg, 240, m.yaw, m.pitch, mb, 0, 0, cfg.body, cfg.pupL, cfg.pupR, renderShape, null);
+    drawSphereBlob(mg, miniRes, m.yaw, m.pitch, m.yaw, m.pitch, mb, 0, 0, 1, cfg.body, cfg.pupL, cfg.pupR, renderShape, null, null);
   }
 
+  // Main sphere transform (either swap arc or zoom-in for color wheel)
+  const wheelZoomScale = 1 + 0.25 * wheelZoomSmooth;
   if (swapAnim) {
     const tMini = miniDefs[swapAnim.idx];
     const dx = tMini.x - mainFloatX;
@@ -668,51 +949,78 @@ function tickHero(now) {
     const my = mainFloatY + dy * swapE + ny * arc;
     const mScale = 1 + (ratio - 1) * swapE;
     $('blobFrame').style.transform = `translate3d(${mx.toFixed(1)}px, ${my.toFixed(1)}px, 0) scale(${mScale.toFixed(3)}) rotate(${mainRotDeg.toFixed(2)}deg)`;
-    $('leaderSvg').style.opacity = String((1 - Math.sin(swapE * Math.PI) * 0.88).toFixed(2));
   } else {
-    $('blobFrame').style.transform = `translate3d(${mainFloatX.toFixed(1)}px, ${mainFloatY.toFixed(1)}px, 0) rotate(${mainRotDeg.toFixed(2)}deg)`;
+    $('blobFrame').style.transform = `translate3d(${mainFloatX.toFixed(1)}px, ${mainFloatY.toFixed(1)}px, 0) scale(${wheelZoomScale.toFixed(3)}) rotate(${mainRotDeg.toFixed(2)}deg)`;
   }
 
-  // Orbit the 2 color callout labels smoothly around the main ball
-  const popOpen = $('eyePopover').matches(':popover-open') || $('pupilPopover').matches(':popover-open');
-  if (!reduceMotion && !calloutHovered && !popOpen) {
-    calloutAngle += dt * 0.15;
+  // Callout positions: desktop orbits outside mini-blobs with anti-overlap speed; mobile portrait stays cleanly at top & bottom arcs
+  let eyePos, pupilPos;
+  if (portraitMode) {
+    const arcY = Math.min(layout.stageH * 0.5 - 48, orbitR + miniSize * 0.58 + 32);
+    const maxArcX = Math.max(40, layout.stageW * 0.5 - 92);
+    const swayX = reduceMotion ? 0 : Math.sin(tSec * 0.36) * maxArcX;
+    eyePos = { x: swayX, y: -arcY };
+    pupilPos = { x: -swayX, y: arcY };
+  } else {
+    if (!reduceMotion && !calloutHovered && !wheelMode) {
+      let spd = 0.21;
+      for (const ma of miniAngles) {
+        const diff = Math.abs(Math.atan2(Math.sin(calloutAngle - ma), Math.cos(calloutAngle - ma)));
+        if (diff < 0.38) spd = 0.14;
+      }
+      calloutAngle += dt * spd;
+    }
+    const maxHalfW = Math.max(120, layout.stageW * 0.5 - 88);
+    const maxHalfH = Math.max(150, layout.stageH * 0.5 - 32);
+    const calloutR = Math.min(blobR * 1.82, Math.max(orbitR + miniSize * 0.72 + 24, Math.min(maxHalfW, maxHalfH * 1.12)));
+    const calcPos = (theta) => ({
+      x: clamp(Math.cos(theta) * calloutR, -maxHalfW, maxHalfW),
+      y: clamp(Math.sin(theta) * calloutR * 0.90, -maxHalfH, maxHalfH),
+    });
+    eyePos = calcPos(calloutAngle);
+    pupilPos = calcPos(calloutAngle + Math.PI);
   }
-  const maxHalfW = Math.max(96, stageW * 0.5 - 76);
-  const maxHalfH = Math.max(136, stageH * 0.5 - 32);
-  const calloutR = Math.min(blobR * 1.56, Math.max(blobR * 1.24, Math.min(maxHalfW, maxHalfH * 1.08)));
 
-  const calcCalloutPos = (theta) => ({
-    x: clamp(Math.cos(theta) * calloutR, -maxHalfW, maxHalfW),
-    y: clamp(Math.sin(theta) * calloutR * 0.92, -maxHalfH, maxHalfH),
-  });
-  const eyePos = calcCalloutPos(calloutAngle);
-  const pupilPos = calcCalloutPos(calloutAngle + Math.PI);
-
+  $('calloutEye').style.opacity = (calloutFade * 0.92).toFixed(2);
+  $('calloutPupil').style.opacity = (calloutFade * 0.92).toFixed(2);
   $('calloutEye').style.transform = `translate(-50%, -50%) translate3d(${eyePos.x.toFixed(1)}px, ${eyePos.y.toFixed(1)}px, 0)`;
   $('calloutPupil').style.transform = `translate(-50%, -50%) translate3d(${pupilPos.x.toFixed(1)}px, ${pupilPos.y.toFixed(1)}px, 0)`;
 
-  updateLeaderLines(anchors, stageW, stageH, mainSize, mainFloatX, mainFloatY, (mainRotDeg * Math.PI) / 180, eyePos, pupilPos);
+  updateLeaderLines(anchors, mainFloatX, mainFloatY, (mainRotDeg * Math.PI) / 180, eyePos, pupilPos, dt);
+  const swapFade = swapAnim ? (1 - Math.sin(swapE * Math.PI) * 0.9) : 1;
+  $('leaderSvg').style.opacity = (calloutFade * lineSwitchAlpha * swapFade).toFixed(2);
+
   requestAnimationFrame(tickHero);
 }
 
-// ---- Primary Interactions ----
-for (const b of $('pupilModeSeg').children) {
-  b.addEventListener('click', () => {
-    pupilMode = b.dataset.mode;
-    if (pupilMode === 'both') {
-      cfg.pupR = [...cfg.pupL];
-    }
-    syncUi();
-    pushConfig();
-  });
-}
+// ---- Top-Right Connect / Long-Press Rename / 5-Tap Hidden Phone Vinyl Dev Mode ----
+let pressTimer = null;
+let longPressed = false;
+let tapTimes = [];
 
-$('btnMusicPerm').addEventListener('click', () => {
-  if (ble.isNative) window.CharmNative?.openNotificationAccessSettings?.();
+const btnConnect = $('btnConnect');
+btnConnect.addEventListener('pointerdown', () => {
+  clearTimeout(pressTimer);
+  longPressed = false;
+  pressTimer = setTimeout(() => {
+    longPressed = true;
+    showIntro(true);
+  }, 650);
 });
+btnConnect.addEventListener('pointerup', () => clearTimeout(pressTimer));
+btnConnect.addEventListener('pointercancel', () => clearTimeout(pressTimer));
 
-$('btnConnect').addEventListener('click', async () => {
+btnConnect.addEventListener('click', async () => {
+  if (longPressed) return;
+  const now = performance.now();
+  tapTimes = tapTimes.filter((t) => now - t < 1600);
+  tapTimes.push(now);
+  if (tapTimes.length >= 5) {
+    tapTimes = [];
+    togglePhoneVinyl();
+    return;
+  }
+
   if (ble.connected) {
     await ble.disconnect();
     updateConnUi();
@@ -725,6 +1033,96 @@ $('btnConnect').addEventListener('click', async () => {
     log(err.message);
   }
 });
+
+// ---- Hidden Phone Vinyl Preview Overlay ----
+let phoneVinylRaf = 0;
+let phoneVinylAngle = 0;
+let phoneVinylLastT = 0;
+let phoneMedia = {
+  playing: false,
+  title: '',
+  artist: '',
+  accent: [242, 92, 80],
+  text: [48, 16, 18],
+  coverCanvas: null,
+  ringCanvas: null,
+};
+
+async function applyMediaDebugSnapshot(snap) {
+  if (!snap) return;
+  phoneMedia.playing = Boolean(snap.playing);
+  phoneMedia.title = snap.title || '';
+  phoneMedia.artist = snap.artist || '';
+  if (Array.isArray(snap.accent) && snap.accent.length === 3) phoneMedia.accent = snap.accent;
+  if (Array.isArray(snap.text) && snap.text.length === 3) phoneMedia.text = snap.text;
+
+  if (phoneMedia.playing) {
+    const label = formatRingLabel(phoneMedia.title, phoneMedia.artist);
+    phoneMedia.ringCanvas = renderRingBitmap(label).canvas;
+    $('phoneVinylTrack').textContent = `${phoneMedia.title || 'Now Playing'}${phoneMedia.artist ? ' — ' + phoneMedia.artist : ''}`;
+    $('phoneVinylSub').textContent = ble.connected ? 'Streaming to Charm over BLE' : 'Intercepted locally (not connected to Charm)';
+    if (snap.coverBase64) {
+      try {
+        const img = await loadImage('data:image/png;base64,' + snap.coverBase64, false);
+        const c = document.createElement('canvas');
+        c.width = c.height = COVER_SIZE;
+        c.getContext('2d').drawImage(img, 0, 0, COVER_SIZE, COVER_SIZE);
+        phoneMedia.coverCanvas = c;
+      } catch {}
+    } else {
+      phoneMedia.coverCanvas = null;
+    }
+  } else {
+    phoneMedia.ringCanvas = renderRingBitmap('WAITING FOR SPOTIFY').canvas;
+    $('phoneVinylTrack').textContent = 'Waiting for Spotify / music...';
+    $('phoneVinylSub').textContent = ble.isNative
+      ? (window.CharmNative?.hasNotificationAccess?.() ? 'Play a track to preview vinyl sync' : 'Tap charm name to grant Notification Access')
+      : 'Use ?dev=1 on desktop or play music on Android';
+  }
+}
+
+function tickPhoneVinyl(now) {
+  if ($('phoneVinylOverlay').classList.contains('hidden')) { phoneVinylRaf = 0; return; }
+  const dt = Math.min(0.1, (now - phoneVinylLastT) / 1000);
+  phoneVinylLastT = now;
+  const spinDeg = cfg.spin * 2;
+  phoneVinylAngle = (phoneVinylAngle + spinDeg * dt * (Math.PI / 180)) % (Math.PI * 2);
+  const ctx = $('phoneVinylCanvas').getContext('2d');
+  drawVinylPreview(
+    ctx,
+    phoneMedia.coverCanvas || coverCanvas,
+    phoneMedia.ringCanvas || renderRingBitmap(formatRingLabel(phoneMedia.title || 'Water', phoneMedia.artist || 'Tyla')).canvas,
+    phoneMedia.accent,
+    phoneVinylAngle,
+    phoneMedia.text,
+  );
+  phoneVinylRaf = requestAnimationFrame(tickPhoneVinyl);
+}
+
+function togglePhoneVinyl() {
+  const ov = $('phoneVinylOverlay');
+  if (ov.classList.contains('hidden')) {
+    ov.classList.remove('hidden');
+    if (ble.isNative) {
+      try {
+        const raw = window.CharmNative?.getLastMediaDebugJson?.();
+        if (raw) applyMediaDebugSnapshot(JSON.parse(raw));
+        else applyMediaDebugSnapshot({ playing: false });
+      } catch {}
+    }
+    phoneVinylLastT = performance.now();
+    if (!phoneVinylRaf) phoneVinylRaf = requestAnimationFrame(tickPhoneVinyl);
+  } else {
+    closePhoneVinyl();
+  }
+}
+
+function closePhoneVinyl() {
+  $('phoneVinylOverlay').classList.add('hidden');
+  if (phoneVinylRaf) { cancelAnimationFrame(phoneVinylRaf); phoneVinylRaf = 0; }
+}
+
+$('btnClosePhoneVinyl').addEventListener('click', closePhoneVinyl);
 
 async function onDeviceReady() {
   try {
@@ -746,6 +1144,8 @@ ble.onConnected = () => onDeviceReady();
 ble.onDisconnect = () => updateConnUi();
 ble.onMode = (m) => { deviceMode = m; updateConnUi(); };
 ble.onMusicSync = () => updateConnUi();
+ble.onTogglePhoneDev = () => togglePhoneVinyl();
+ble.onMediaDebug = (snap) => applyMediaDebugSnapshot(snap);
 ble.onLog = log;
 
 // ---- Vinyl Imaging Helpers ----
@@ -842,7 +1242,11 @@ function initDevStudio() {
   $('btnDevToggle').classList.remove('hidden');
   $('devDrawer').classList.remove('hidden');
 
-  $('btnDevToggle').onclick = () => $('devDrawer').classList.toggle('hidden');
+  $('btnDevToggle').onclick = () => {
+    const d = $('devDrawer');
+    d.classList.toggle('hidden');
+    if (!d.classList.contains('hidden')) d.scrollIntoView({ behavior: 'smooth' });
+  };
   $('btnCloseDev').onclick = () => $('devDrawer').classList.add('hidden');
 
   const energySeg = $('energySeg');
@@ -1148,8 +1552,13 @@ if (isDevMode) {
   document.body.classList.add('dev-mode');
   initDevStudio();
 }
+measureLayout();
+applyBgCssVars();
 syncUi();
 updateConnUi();
+if (!charmName || params.has('intro')) {
+  showIntro(false);
+}
 document.fonts?.ready.then(() => {
   if (isDevMode && $('txtTitle')) updateRingFromInputs($('txtTitle').value, $('txtArtist').value);
 });

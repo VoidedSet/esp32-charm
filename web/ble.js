@@ -36,6 +36,8 @@ export class CharmBle {
     this.onConnected = null;
     this.onMode = null;
     this.onMusicSync = null;
+    this.onTogglePhoneDev = null;
+    this.onMediaDebug = null;
     this.onLog = null;
 
     if (typeof window !== 'undefined') {
@@ -81,6 +83,10 @@ export class CharmBle {
       this.dispatchStatusBytes(Uint8Array.from(ev.bytes));
     } else if (ev.type === 'musicSync' && this.onMusicSync) {
       this.onMusicSync(ev);
+    } else if (ev.type === 'togglePhoneDev' && this.onTogglePhoneDev) {
+      this.onTogglePhoneDev();
+    } else if (ev.type === 'mediaDebug' && this.onMediaDebug) {
+      this.onMediaDebug(ev);
     } else if (ev.type === 'log' && ev.message) {
       this.log(ev.message);
     }

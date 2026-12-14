@@ -76,4 +76,9 @@ class WebBleBridge(
             activity.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         }
     }
+
+    @JavascriptInterface
+    fun getLastMediaDebugJson(): String {
+        return MediaSyncListenerService.lastDebugSnapshot?.toString() ?: ""
+    }
 }
