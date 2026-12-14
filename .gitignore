@@ -46,3 +46,12 @@ desktop.ini
 *.log
 *.tmp
 *.bak
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/web/
+android/local.properties
+*.apk
+*.aab
