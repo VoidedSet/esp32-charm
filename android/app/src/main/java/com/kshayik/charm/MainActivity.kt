@@ -1,0 +1,134 @@
+package com.kshayik.charm
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.webkit.WebViewAssetLoader
+import org.json.JSONArray
+import org.json.JSONObject
+
+class MainActivity : AppCompatActivity(), CharmBleManager.Listener {
+
+    private lateinit var webView: WebView
+    private lateinit var ble: CharmBleManager
+
+    private val permLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { grants ->
+        val ok = grants.values.all { it }
+        if (ok) {
+            ble.startConnectOrScan()
+        } else {
+            emitJs(JSONObject().put("type", "log").put("message", "Bluetooth permission is needed to connect"))
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.statusBarColor = Color.parseColor("#050507")
+        window.navigationBarColor = Color.parseColor("#050507")
+
+        ble = CharmBleManager.get(this)
+        ble.addListener(this)
+
+        val assetLoader = WebViewAssetLoader.Builder()
+            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
+            .build()
+
+        webView = WebView(this).apply {
+            setBackgroundColor(Color.parseColor("#050507"))
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.mediaPlaybackRequiresUserGesture = false
+            settings.cacheMode = WebSettings.LOAD_DEFAULT
+            addJavascriptInterface(WebBleBridge(this@MainActivity, ble), "CharmNative")
+            webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(
+                    view: WebView,
+                    request: WebResourceRequest,
+                ): WebResourceResponse? = assetLoader.shouldInterceptRequest(request.url)
+
+                override fun onPageFinished(view: WebView, url: String?) {
+                    if (ble.isConnected) {
+                        onConnected(ble.deviceName)
+                    }
+                    emitJs(JSONObject().put("type", "musicSync"))
+                }
+            }
+        }
+        setContentView(webView)
+        webView.loadUrl("https://appassets.androidplatform.net/assets/web/index.html")
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::webView.isInitialized) {
+            emitJs(JSONObject().put("type", "musicSync"))
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        ble.removeListener(this)
+    }
+
+    fun ensureBlePermissionsAndConnect() {
+        val needed = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            needed += Manifest.permission.BLUETOOTH_SCAN
+            needed += Manifest.permission.BLUETOOTH_CONNECT
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                needed += Manifest.permission.POST_NOTIFICATIONS
+            }
+        } else {
+            needed += Manifest.permission.ACCESS_FINE_LOCATION
+        }
+        val missing = needed.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isEmpty()) {
+            ble.startConnectOrScan()
+        } else {
+            permLauncher.launch(missing.toTypedArray())
+        }
+    }
+
+    private fun emitJs(payload: JSONObject) {
+        val json = payload.toString()
+        runOnUiThread {
+            if (::webView.isInitialized) {
+                webView.evaluateJavascript("window.__onCharmNativeEvent?.($json);", null)
+            }
+        }
+    }
+
+    override fun onConnected(name: String) {
+        emitJs(JSONObject().put("type", "connected").put("name", name))
+    }
+
+    override fun onDisconnected() {
+        emitJs(JSONObject().put("type", "disconnected"))
+    }
+
+    override fun onStatus(bytes: ByteArray) {
+        val arr = JSONArray()
+        for (b in bytes) arr.put(b.toInt() and 0xFF)
+        emitJs(JSONObject().put("type", "status").put("bytes", arr))
+    }
+
+    override fun onLog(message: String) {
+        emitJs(JSONObject().put("type", "log").put("message", message))
+    }
+}

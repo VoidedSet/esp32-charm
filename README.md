@@ -5,11 +5,9 @@ Pocket-sized round-display charm powered by a **Seeed Studio XIAO ESP32-C3** and
 ## Operating Modes
 
 1. **Idle Pet Mode (default)** — Replicated from [starboy-diy](https://github.com/nadellasripad11/starboy-diy) with all external sensor code stripped (`firmware/src/eyes.cpp`): 100 weighted colorways × 4 pupil shapes (`dot`, `circle`, `cat`, `acorn`), 50 parametric expressions, weighted micro-expression cycling, natural blinking/double-blinks, micro-saccades, doze/sleep/REM-dream states, all 20 rare special effects (`rainbow`, `hearts`, `stars`, `glitch`, `matrix`, `spiral`, `loading`, `error`, `derp`, `smug`, `cry`, `laugh`, `shocked`, `dead`, `galaxy`, `heartbeat`, `fire`, `hypno`, `starfield`, `rgb glitch`), and BLE event reactions.
-2. **Vinyl Now-Playing Mode (automatic over BLE)** — Switches via a circular iris wipe when a connected phone reports active playback:
-   - **Centre cover:** 120×120 RGB565 album art cropped to a disc (`r = 59`) and rotated clockwise in SRAM using 16.16 fixed-point inverse mapping.
-   - **Vinyl grooves & glare:** static concentric groove LUT with integer cross-product glare wedges.
-   - **Dominant accent ring:** matched to the album art's dominant hue with a rotating highlight sweep.
-   - **Perimeter text ring:** 1024×16 1-bit strip pre-rendered by the browser (supporting full Unicode) and forward-mapped counter-clockwise through a Q14 sin/cos LUT.
+2. **Vinyl Now-Playing Mode (automatic over BLE)** — Switches via a circular iris wipe when playback is active:
+   - **Co-rotating disc:** Full album cover (`r = 12..83`) mapped via 16.16 fixed-point inverse rotation inside a 35 px wide album-accent outer ribbon (`r = 84..118`) and matching accent center spindle hole (`r = 0..11`).
+   - **Perimeter text ribbon:** `1024×24` 1-bit strip pre-rendered in a geometric sans font with an album-harmonized high-contrast dark ink color, spinning clockwise in lockstep with the cover art.
    - Reverts automatically to Idle Pet on pause, disconnect, or after 45 s without a playback heartbeat.
 
 ## Hardware & Wiring
@@ -55,11 +53,14 @@ python -m http.server -d web 8080
 
 Open `http://localhost:8080` in Chrome or Edge (desktop/Android), or Bluefy on iOS. For phone use over a LAN or GitHub Pages, serve over **HTTPS** (required for Web Bluetooth and Spotify PKCE).
 
-- **Idle Pet Customizer:** Roll Random Seed, searchable 100 colorways, body/left/right pupil colour pickers, 4 pupil shapes (`dot`, `circle`, `cat`, `acorn`), 50 expressions + `auto`, 20 rare special effects triggers, energy tempo, and vinyl spin speed (persisted in ESP32 NVS).
-- **Vinyl Bridge:**
-  - **Manual / Local:** Enter track/artist, upload cover art or generate procedural art, tweak dominant accent, and push to Charm.
-  - **Spotify Web API (PKCE):** Add the page URL as a Redirect URI in your Spotify Developer app and paste your Client ID for automatic track/cover/pause syncing.
-- **Platform notes:** Browsers cannot read metadata from unrelated native music apps; keep the browser tab open while bridging (Screen Wake Lock is requested automatically).
+- **3D Interactive Companion (`web/`):** Dark ambient stage with a 3D spherical cursor-tracking blob, orbiting shape previews, dynamic leader lines, custom spectrum eye/pupil color pickers with perceptual color naming, and BLE sync.
+- **Dev Studio (`?dev=1`):** Append `?dev=1` (or `#dev`) to access the 240×240 GC9A01 hardware simulator, Vinyl test bench (manual cover/track & Spotify PKCE), all 50 expressions, 20 rare FX, and BLE logs.
+
+## Android Companion App (`android/`) & Cloud APK Build
+
+For Android users, `android/` provides a lightweight native Kotlin WebView + BLE + `NotificationListenerService` wrapper that reads system Now Playing metadata & album art (Spotify, YouTube Music, Apple Music, etc.) silently in the background with the screen off.
+
+- GitHub Actions workflow ([build-android.yml](.github/workflows/build-android.yml)) builds `CharmCompanion-debug.apk` in the cloud without requiring local Android Studio installation.
 
 ## Running Unit Tests
 
