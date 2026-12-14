@@ -247,8 +247,10 @@ function syncUi() {
   document.documentElement.style.setProperty('--accent', bodyHex);
 
   const otherShapes = [0, 1, 2, 3].filter((s) => s !== cfg.shape);
+  const currentSet = new Set(miniDefs.map((m) => m.shape));
+  const needsResync = miniDefs.some((m) => m.shape === cfg.shape) || currentSet.size !== 3;
   miniDefs.forEach((m, idx) => {
-    m.shape = otherShapes[idx] ?? 0;
+    if (needsResync) m.shape = otherShapes[idx] ?? 0;
     m.el.setAttribute('aria-label', `Switch to ${SHAPES[m.shape]} pupils`);
   });
 
@@ -319,17 +321,17 @@ function drawSphereBlob(ctx, size, yaw, pitch, blinkT, smile, pokeSquash, bodyRg
   const open = clamp(1 - 0.94 * blinkT, 0.06, 1);
 
   const eyeDefs = [
-    { isLeft: true,  baseLat: -0.43, pupRgb: pupLRgb },
-    { isLeft: false, baseLat:  0.43, pupRgb: pupRRgb },
+    { isLeft: true,  baseLat: -0.46, pupRgb: pupLRgb },
+    { isLeft: false, baseLat:  0.46, pupRgb: pupRRgb },
   ];
 
-  const baseRx = R * 0.305;
-  const baseRy = R * 0.385;
+  const baseRx = R * 0.405;
+  const baseRy = R * 0.435;
   const pd = PUPILS[shape] || PUPILS[1];
 
   for (const ed of eyeDefs) {
     const side = ed.isLeft ? 1 : -1;
-    const lon = ed.baseLat + yaw * 0.85;
+    const lon = ed.baseLat + yaw * 0.82;
     const lat = pitch * 0.72;
 
     // Project eye center onto unit sphere
@@ -337,7 +339,7 @@ function drawSphereBlob(ctx, size, yaw, pitch, blinkT, smile, pokeSquash, bodyRg
     const sy = Math.sin(lat);
     const sz = Math.cos(lon) * Math.cos(lat);
 
-    const ex = sx * R * 0.96;
+    const ex = sx * R * 1.0;
     const ey = sy * R * 0.88;
 
     // 3D foreshortening as eye curves around the sphere edge
@@ -351,43 +353,54 @@ function drawSphereBlob(ctx, size, yaw, pitch, blinkT, smile, pokeSquash, bodyRg
     ctx.translate(ex, ey);
     ctx.rotate(bodyTilt);
 
-    // Outer eye iris
-    ctx.beginPath();
-    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fillStyle = hexOf(bodyRgb);
-    ctx.fill();
-
-    // Smile cheek curve at bottom if poked / happy
-    if (smile > 0.05) {
-      ctx.save();
-      ctx.clip();
-      ctx.fillStyle = '#000000';
+    if (blinkT > 0.82) {
+      // Curved sleepy blink arc (like reference closed eyes)
       ctx.beginPath();
-      ctx.ellipse(0, ry * (1.28 - 0.38 * smile), rx * 0.92, ry * 0.66, 0, 0, Math.PI * 2);
+      ctx.moveTo(-rx * 0.88, 0);
+      ctx.quadraticCurveTo(0, baseRy * 0.36, rx * 0.88, 0);
+      ctx.strokeStyle = hexOf(bodyRgb);
+      ctx.lineWidth = Math.max(2.5, R * 0.032);
+      ctx.lineCap = 'round';
+      ctx.stroke();
+    } else {
+      // Outer eye iris
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fillStyle = hexOf(bodyRgb);
+      ctx.fill();
+
+      // Smile cheek curve at bottom if poked / happy
+      if (smile > 0.05) {
+        ctx.save();
+        ctx.clip();
+        ctx.fillStyle = '#000000';
+        ctx.beginPath();
+        ctx.ellipse(0, ry * (1.28 - 0.38 * smile), rx * 0.92, ry * 0.66, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Clip pupil inside the foreshortened iris
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.clip();
+
+      const pupParallaxX = Math.sin(yaw) * rx * 0.36;
+      const pupParallaxY = Math.sin(pitch) * ry * 0.34;
+      const ppx = side * pd.u * rx * 0.72 + pupParallaxX;
+      const ppy = pd.v * ry * 0.72 + pupParallaxY;
+      const prx = pd.rxF * rx;
+      const pry = pd.round ? prx : pd.ryF * ry;
+
+      ctx.translate(ppx, ppy);
+      ctx.rotate(side * pd.tilt);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, prx, pry, 0, 0, Math.PI * 2);
+      ctx.fillStyle = hexOf(ed.pupRgb);
       ctx.fill();
       ctx.restore();
     }
-
-    // Clip pupil inside the foreshortened iris
-    ctx.save();
-    ctx.beginPath();
-    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-    ctx.clip();
-
-    const pupParallaxX = Math.sin(yaw) * rx * 0.36;
-    const pupParallaxY = Math.sin(pitch) * ry * 0.34;
-    const ppx = side * pd.u * rx * 0.72 + pupParallaxX;
-    const ppy = pd.v * ry * 0.72 + pupParallaxY;
-    const prx = pd.rxF * rx;
-    const pry = pd.round ? prx : pd.ryF * ry;
-
-    ctx.translate(ppx, ppy);
-    ctx.rotate(side * pd.tilt);
-    ctx.beginPath();
-    ctx.ellipse(0, 0, prx, pry, 0, 0, Math.PI * 2);
-    ctx.fillStyle = hexOf(ed.pupRgb);
-    ctx.fill();
-    ctx.restore();
 
     ctx.restore();
 
@@ -395,7 +408,9 @@ function drawSphereBlob(ctx, size, yaw, pitch, blinkT, smile, pokeSquash, bodyRg
       if (ed.isLeft) {
         anchorsOut.eye = { x: cx + ex - rx * 0.56, y: cy + ey - ry * 0.44 };
       } else {
-        anchorsOut.pupil = { x: cx + ex + ppx * 0.45, y: cy + ey + ppy * 0.45 };
+        const ax = cx + ex + (side * pd.u * rx * 0.72 + Math.sin(yaw) * rx * 0.36) * 0.45;
+        const ay = cy + ey + (pd.v * ry * 0.72 + Math.sin(pitch) * ry * 0.34) * 0.45;
+        anchorsOut.pupil = { x: ax, y: ay };
       }
     }
   }
@@ -412,16 +427,39 @@ const heroState = {
 };
 
 const miniDefs = [
-  { el: $('mini0'), shape: 0, offset: 0,               yaw: 0, pitch: 0, blinkOffset: 900 },
-  { el: $('mini1'), shape: 2, offset: Math.PI * 2 / 3, yaw: 0, pitch: 0, blinkOffset: 2100 },
-  { el: $('mini2'), shape: 3, offset: Math.PI * 4 / 3, yaw: 0, pitch: 0, blinkOffset: 3400 },
+  { el: $('mini0'), shape: 0, offset: 0,               yaw: 0, pitch: 0, blinkOffset: 900,  x: 0, y: 0 },
+  { el: $('mini1'), shape: 2, offset: Math.PI * 2 / 3, yaw: 0, pitch: 0, blinkOffset: 2100, x: 0, y: 0 },
+  { el: $('mini2'), shape: 3, offset: Math.PI * 4 / 3, yaw: 0, pitch: 0, blinkOffset: 3400, x: 0, y: 0 },
 ];
 
-miniDefs.forEach((m) => {
+let swapAnim = null;
+const easeInOutCubic = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+
+miniDefs.forEach((m, idx) => {
   m.el.addEventListener('click', () => {
-    cfg.shape = m.shape;
-    syncUi();
+    if (swapAnim) return;
+    const pickedShape = m.shape;
+    const prevMainShape = cfg.shape;
+    cfg.shape = pickedShape;
     pushConfig();
+
+    if (reduceMotion) {
+      m.shape = prevMainShape;
+      syncUi();
+      return;
+    }
+
+    swapAnim = {
+      idx,
+      startAt: performance.now(),
+      dur: 480,
+      fromX: m.x,
+      fromY: m.y,
+      fromShape: pickedShape,
+      prevMainShape,
+    };
+    m.el.style.zIndex = '5';
+    $('blobFrame').style.zIndex = '2';
   });
 });
 
@@ -526,25 +564,45 @@ function tickHero(now) {
   const pokeSquash = pokeActive ? Math.sin(pokeElapsed * Math.PI * 3.5) * Math.exp(-pokeElapsed * 3.2) : 0;
   const smile = pokeActive ? Math.sin(Math.min(1, pokeElapsed / 1.1) * Math.PI) : 0;
 
-  let mainFloatX = 0, mainFloatY = 0;
+  let mainFloatX = 0, mainFloatY = 0, mainRot = 0;
   if (!reduceMotion) {
     mainFloatX = Math.sin(tSec * 0.92) * 6;
     mainFloatY = Math.sin(tSec * 1.38) * 7;
-    const mainRot = Math.sin(tSec * 0.74) * 3.2;
-    $('blobFrame').style.transform = `translate3d(${mainFloatX.toFixed(1)}px, ${mainFloatY.toFixed(1)}px, 0) rotate(${mainRot.toFixed(2)}deg)`;
+    mainRot = Math.sin(tSec * 0.74) * 3.2;
+  }
+
+  const stageRect = $('heroStage').getBoundingClientRect();
+  const blobR = cssSize * 0.5;
+  const orbitR = blobR * 1.26;
+  const miniSize = Math.max(48, miniDefs[0].el.getBoundingClientRect().width || 68);
+  const ratio = miniSize / cssSize;
+  const invRatio = cssSize / miniSize;
+
+  let swapE = 0;
+  if (swapAnim) {
+    const rawT = clamp((now - swapAnim.startAt) / swapAnim.dur, 0, 1);
+    swapE = easeInOutCubic(rawT);
+    if (rawT >= 1) {
+      const done = swapAnim;
+      swapAnim = null;
+      miniDefs[done.idx].shape = done.prevMainShape;
+      miniDefs[done.idx].el.style.zIndex = '2';
+      $('blobFrame').style.zIndex = '2';
+      $('leaderSvg').style.opacity = '1';
+      heroState.pokeAt = now - 80;
+      syncUi();
+    }
   }
 
   const anchors = {};
+  const mainRenderShape = swapAnim ? swapAnim.prevMainShape : cfg.shape;
   drawSphereBlob(
     heroCtx, cssSize,
     heroState.yaw + swayYaw, heroState.pitch + swayPitch, blink, smile, pokeSquash,
-    cfg.body, cfg.pupL, cfg.pupR, cfg.shape, anchors,
+    cfg.body, cfg.pupL, cfg.pupR, mainRenderShape, anchors,
   );
 
-  // Orbiting 3 mini-blobs around main ball in a crisp circle
-  const stageRect = $('heroStage').getBoundingClientRect();
-  const blobR = cssSize * 0.5;
-  const orbitR = blobR * 1.28;
+  // Compute orbiting 3 mini-blobs around main ball
   for (let idx = 0; idx < miniDefs.length; idx++) {
     const m = miniDefs[idx];
     const ang = m.offset + (reduceMotion ? 0 : tSec * 0.28);
@@ -552,8 +610,27 @@ function tickHero(now) {
     const relFloatY = reduceMotion ? 0 : Math.cos(tSec * 1.35 + idx * 1.7) * 5;
     const ox = mainFloatX * 0.35 + Math.cos(ang) * orbitR + relFloatX;
     const oy = mainFloatY * 0.35 + Math.sin(ang) * orbitR + relFloatY;
-    const mRot = reduceMotion ? 0 : Math.sin(tSec * 1.15 + idx * 1.9) * 5;
-    m.el.style.transform = `translate3d(${ox.toFixed(1)}px, ${oy.toFixed(1)}px, 0) rotate(${mRot.toFixed(2)}deg)`;
+    m.x = ox;
+    m.y = oy;
+
+    let drawX = ox, drawY = oy, drawScale = 1;
+    let mRot = reduceMotion ? 0 : Math.sin(tSec * 1.15 + idx * 1.9) * 5;
+    let renderShape = m.shape;
+
+    if (swapAnim && swapAnim.idx === idx) {
+      const dx = mainFloatX - swapAnim.fromX;
+      const dy = mainFloatY - swapAnim.fromY;
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = -dy / len, ny = dx / len;
+      const arc = Math.sin(swapE * Math.PI) * 34;
+      drawX = swapAnim.fromX + dx * swapE - nx * arc;
+      drawY = swapAnim.fromY + dy * swapE - ny * arc;
+      drawScale = 1 + (invRatio - 1) * swapE;
+      mRot = 0;
+      renderShape = swapAnim.fromShape;
+    }
+
+    m.el.style.transform = `translate3d(${drawX.toFixed(1)}px, ${drawY.toFixed(1)}px, 0) scale(${drawScale.toFixed(3)}) rotate(${mRot.toFixed(2)}deg)`;
 
     const mc = m.el.querySelector('canvas');
     const mg = mc.getContext('2d');
@@ -569,7 +646,23 @@ function tickHero(now) {
     m.yaw += (ty - m.yaw) * k;
     m.pitch += (tp - m.pitch) * k;
     const mb = reduceMotion ? 0 : blinkCurve((now + m.blinkOffset) % 3600);
-    drawSphereBlob(mg, 112, m.yaw, m.pitch, mb, 0, 0, cfg.body, cfg.pupL, cfg.pupR, m.shape, null);
+    drawSphereBlob(mg, 180, m.yaw, m.pitch, mb, 0, 0, cfg.body, cfg.pupL, cfg.pupR, renderShape, null);
+  }
+
+  if (swapAnim) {
+    const tMini = miniDefs[swapAnim.idx];
+    const dx = tMini.x - mainFloatX;
+    const dy = tMini.y - mainFloatY;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len, ny = dx / len;
+    const arc = Math.sin(swapE * Math.PI) * 34;
+    const mx = mainFloatX + dx * swapE + nx * arc;
+    const my = mainFloatY + dy * swapE + ny * arc;
+    const mScale = 1 + (ratio - 1) * swapE;
+    $('blobFrame').style.transform = `translate3d(${mx.toFixed(1)}px, ${my.toFixed(1)}px, 0) scale(${mScale.toFixed(3)}) rotate(${mainRot.toFixed(2)}deg)`;
+    $('leaderSvg').style.opacity = String((1 - Math.sin(swapE * Math.PI) * 0.88).toFixed(2));
+  } else {
+    $('blobFrame').style.transform = `translate3d(${mainFloatX.toFixed(1)}px, ${mainFloatY.toFixed(1)}px, 0) rotate(${mainRot.toFixed(2)}deg)`;
   }
 
   // Slowly orbit the 2 color callout labels around the main ball (paused on hover or open popover)
@@ -579,7 +672,7 @@ function tickHero(now) {
   }
   const maxHalfW = Math.max(120, stageRect.width * 0.5 - 74);
   const maxHalfH = Math.max(150, stageRect.height * 0.5 - 32);
-  const calloutR = Math.min(blobR * 1.72, Math.max(blobR * 1.38, Math.min(maxHalfW, maxHalfH * 1.12)));
+  const calloutR = Math.min(blobR * 1.56, Math.max(blobR * 1.28, Math.min(maxHalfW, maxHalfH * 1.1)));
 
   const positionCallout = (el, theta) => {
     const x = clamp(Math.cos(theta) * calloutR, -maxHalfW, maxHalfW);
