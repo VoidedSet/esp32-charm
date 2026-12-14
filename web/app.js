@@ -90,10 +90,32 @@ function loadCharmName() {
   }
 }
 
+// ---- Dynamic Full-Bleed Favicon & Tab Title ----
+let faviconCanvas = null;
+function updateFavicon() {
+  const link = $('favicon');
+  if (!link) return;
+  if (!faviconCanvas) {
+    faviconCanvas = document.createElement('canvas');
+    faviconCanvas.width = faviconCanvas.height = 64;
+  }
+  const ctx = faviconCanvas.getContext('2d');
+  ctx.clearRect(0, 0, 64, 64);
+  ctx.save();
+  ctx.translate(-2, -2);
+  drawSphereBlob(ctx, 68, 0, 0, 0, 0, 0, 0, 0, 1.08, cfg.body, cfg.pupL, cfg.pupR, cfg.shape, null, null);
+  ctx.restore();
+  try {
+    link.type = 'image/png';
+    link.href = faviconCanvas.toDataURL('image/png');
+  } catch {}
+}
+
 function saveCharmName(name) {
   const clean = (name || 'charm').trim().slice(0, 7) || 'charm';
   charmName = clean;
   try { localStorage.setItem('charm.name.v1', clean); } catch {}
+  document.title = clean;
   updateConnUi();
 }
 
@@ -390,6 +412,9 @@ function syncUi() {
     if (needsResync) m.shape = otherShapes[idx] ?? 0;
     m.el.setAttribute('aria-label', `Switch to ${SHAPES[m.shape]} pupils`);
   });
+
+  document.title = charmName || 'charm';
+  updateFavicon();
 
   if (isDevMode) syncDevUi();
 }

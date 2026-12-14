@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#06070a">
   <title>charm</title>
-  <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=1">
+  <link rel="icon" id="favicon" href="./favicon.svg?v=3">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap">
-  <link rel="stylesheet" href="./styles.css?v=10">
+  <link rel="stylesheet" href="./styles.css?v=13">
 </head>
 <body>
   <div class="ambient" aria-hidden="true"></div>
@@ -19,7 +19,6 @@
     <nav class="home-nav">
       <span class="home-brand">charm</span>
       <div class="home-nav-links">
-        <a href="#build" class="home-nav-link">build guide</a>
         <button type="button" class="text-action" id="btnEnterPetNav">open pet →</button>
       </div>
     </nav>
@@ -29,94 +28,21 @@
         <canvas id="homePreviewBlob" width="260" height="260" aria-label="Interactive charm preview"></canvas>
       </div>
       <div class="home-copy">
-        <p class="home-eyebrow">esp32-c3 · gc9a01 · ble</p>
         <h1>a pocket-sized companion.</h1>
         <p class="home-lead">
           A tiny round display with expressive eyes that blink, glance, and react when idle — and flips into a spinning album-art vinyl whenever music plays on your phone.
         </p>
-        <div class="home-cta">
-          <a class="home-btn primary" id="btnDownloadApk" href="https://github.com/VoidedSet/esp32-charm/releases/latest" target="_blank" rel="noopener">
-            Download Android APK
-          </a>
-          <button type="button" class="home-btn" id="btnEnterPet">
-            Open Web Companion
-          </button>
-        </div>
-        <p class="home-note">Android 8+ · auto-syncs Spotify &amp; music in the background over BLE</p>
+        <a class="home-qr-row" href="./charms.apk" download="charms.apk">
+          <div class="home-qr-card">
+            <img src="./qr-charms-apk.svg" width="144" height="144" alt="QR code to download charms.apk">
+          </div>
+          <div class="home-qr-copy">
+            <strong>scan to download the app</strong>
+            <span>charms.kshayik.com/charms.apk</span>
+          </div>
+        </a>
       </div>
     </div>
-
-    <section class="home-section" id="hardware">
-      <div class="home-section-head">
-        <h2>the hardware</h2>
-        <p>photos coming soon</p>
-      </div>
-      <div class="hw-grid">
-        <figure class="hw-slot">
-          <div class="hw-placeholder">
-            <span>01</span>
-            <small>1.28" round tft front</small>
-          </div>
-          <figcaption>GC9A01 240×240 IPS display</figcaption>
-        </figure>
-        <figure class="hw-slot">
-          <div class="hw-placeholder">
-            <span>02</span>
-            <small>xiao esp32-c3 wiring</small>
-          </div>
-          <figcaption>Seeed Studio XIAO ESP32-C3 core</figcaption>
-        </figure>
-        <figure class="hw-slot">
-          <div class="hw-placeholder">
-            <span>03</span>
-            <small>assembled pocket shell</small>
-          </div>
-          <figcaption>Finished charm</figcaption>
-        </figure>
-      </div>
-    </section>
-
-    <section class="home-section" id="build">
-      <div class="home-section-head">
-        <h2>build it yourself</h2>
-        <p>parts &amp; pinout</p>
-      </div>
-      <div class="build-grid">
-        <div class="build-card">
-          <h3>parts</h3>
-          <ul class="build-list">
-            <li><span>Microcontroller</span><strong>Seeed Studio XIAO ESP32-C3</strong></li>
-            <li><span>Display</span><strong>1.28" GC9A01 Round TFT (240×240)</strong></li>
-            <li><span>Power</span><strong>3.7V LiPo cell + slide switch (optional)</strong></li>
-            <li><span>Enclosure</span><strong>3D-printed / custom shell</strong></li>
-          </ul>
-        </div>
-        <div class="build-card">
-          <h3>wiring (spi)</h3>
-          <ul class="build-list">
-            <li><span>SCLK</span><strong>D8 (GPIO 8)</strong></li>
-            <li><span>MOSI</span><strong>D10 (GPIO 10)</strong></li>
-            <li><span>DC</span><strong>D3 (GPIO 5)</strong></li>
-            <li><span>CS</span><strong>D1 (GPIO 3)</strong></li>
-            <li><span>RST</span><strong>D2 (GPIO 4)</strong></li>
-            <li><span>VCC / GND</span><strong>3V3 / GND</strong></li>
-          </ul>
-        </div>
-        <div class="build-card build-wide">
-          <h3>setup</h3>
-          <ol class="setup-steps">
-            <li>Wire the GC9A01 to the XIAO ESP32-C3 and flash <code>firmware/</code> with PlatformIO.</li>
-            <li>Install the Android APK on your phone and grant Notification Access when prompted.</li>
-            <li>Tap your charm’s name in the top-right corner to pair over Bluetooth and customize its eyes.</li>
-          </ol>
-        </div>
-      </div>
-    </section>
-
-    <footer class="home-footer">
-      <span>charms.kshayik.com</span>
-      <a href="https://github.com/VoidedSet/esp32-charm" target="_blank" rel="noopener">github</a>
-    </footer>
   </section>
 
   <!-- First-Launch Intro & Naming Overlay -->
@@ -318,6 +244,6 @@
     </div>
   </aside>
 
-  <script type="module" src="./app.js?v=10"></script>
+  <script type="module" src="./app.js?v=12"></script>
 </body>
 </html>
