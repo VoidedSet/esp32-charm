@@ -1,0 +1,4 @@
+- companion-stage.png: Interactive 3D companion stage with orbiting pupil-shape previews, leader lines, and perceptual color callouts | Charm 3D companion stage [cover]
+- in-eye-color-wheel.png: Living in-eye full-spectrum color wheel picker with brightness slider and floating HUD | In-eye color wheel picker
+- dev-studio-vinyl.png: ?dev=1 Dev Studio with 240x240 GC9A01 Vinyl simulator, 1024x24 ring bitmap preview, and expression controls | Dev Studio hardware simulator in Vinyl mode
+- home-landing.png: Minimal web landing page with live 3D preview and QR code download for charms.apk | Charm landing page and Android APK QR card
