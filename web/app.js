@@ -140,13 +140,56 @@ function pushConfig() {
   cfgTimer = setTimeout(() => ble.writeConfig(cfg).catch((e) => log(e.message)), 80);
 }
 
-// ---- First-Launch Intro & Rename ----
+// ---- First-Launch Intro, Launch Splash & Rename ----
+function triggerWakeUp() {
+  if (reduceMotion) {
+    heroState.wakeStart = -1e9;
+    return;
+  }
+  const now = performance.now();
+  heroState.wakeStart = now;
+  heroState.blinkAt = -1e4;
+  heroState.blinkNext = now + 2400 + Math.random() * 2400;
+  heroState.irisPitch = 0.12;
+  heroState.pupPitch = 0.12;
+  heroState.targetYaw = 0;
+  heroState.targetPitch = 0;
+}
+
+function showLaunchSplash() {
+  if (reduceMotion) {
+    heroState.wakeStart = -1e9;
+    return;
+  }
+  const overlay = $('introOverlay');
+  const txt = $('introText');
+  const form = $('introForm');
+  heroState.wakeStart = Infinity;
+  overlay.classList.remove('hidden', 'fade-out');
+  form.classList.add('hidden');
+  txt.textContent = charmName || 'charm';
+  txt.classList.remove('show', 'charm-word');
+  txt.classList.add('pet-splash');
+
+  requestAnimationFrame(() => txt.classList.add('show'));
+  setTimeout(() => {
+    txt.classList.remove('show');
+    overlay.classList.add('fade-out');
+    triggerWakeUp();
+  }, 850);
+  setTimeout(() => {
+    overlay.classList.add('hidden');
+    txt.classList.remove('pet-splash');
+  }, 1380);
+}
+
 function showIntro(skipGreet = false) {
   const overlay = $('introOverlay');
   const txt = $('introText');
   const form = $('introForm');
   const input = $('introNameInput');
   overlay.classList.remove('hidden', 'fade-out');
+  txt.classList.remove('pet-splash');
   input.value = charmName || '';
 
   if (skipGreet) {
@@ -157,6 +200,7 @@ function showIntro(skipGreet = false) {
     return;
   }
 
+  heroState.wakeStart = Infinity;
   txt.textContent = 'hiiiii';
   txt.classList.remove('show', 'charm-word');
   form.classList.add('hidden');
@@ -180,13 +224,15 @@ $('introForm').addEventListener('submit', (e) => {
   saveCharmName($('introNameInput').value);
   const overlay = $('introOverlay');
   overlay.classList.add('fade-out');
+  if (heroState.wakeStart === Infinity) triggerWakeUp();
   setTimeout(() => overlay.classList.add('hidden'), 500);
 });
 
 // ---- Cached Offscreen Circular HSV Color Wheel ----
 function getColorWheelCanvas(radiusPx, value) {
-  const size = Math.max(48, Math.round(radiusPx * 2));
-  const vBucket = Math.round(value * 25) / 25;
+  const scale = Math.max(2.25, Math.min(3, (window.devicePixelRatio || 2) * 1.25));
+  const size = clamp(Math.round((radiusPx * 2 * scale) / 16) * 16, 192, 384);
+  const vBucket = Math.round(value * 50) / 50;
   const key = `${size}:${vBucket}`;
   if (cachedWheelCanvas && cachedWheelKey === key) return cachedWheelCanvas;
 
@@ -196,19 +242,23 @@ function getColorWheelCanvas(radiusPx, value) {
   const img = ctx.createImageData(size, size);
   const d = img.data;
   const half = size * 0.5;
-  const r2Max = half * half;
+  const radius = half - 1.0;
 
   for (let y = 0; y < size; y++) {
     const dy = y + 0.5 - half;
     for (let x = 0; x < size; x++) {
       const dx = x + 0.5 - half;
-      const dist2 = dx * dx + dy * dy;
-      if (dist2 > r2Max) continue;
-      const sat = Math.min(1, Math.sqrt(dist2) / half);
+      const dist = Math.hypot(dx, dy);
+      if (dist > radius + 0.75) continue;
+      const alpha = dist <= radius - 0.75
+        ? 255
+        : Math.round(clamp((radius + 0.75 - dist) / 1.5, 0, 1) * 255);
+      if (alpha <= 0) continue;
+      const sat = Math.min(1, dist / radius);
       const deg = ((Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360;
       const [r, g, b] = hsvToRgb(deg, sat, vBucket);
       const o = (y * size + x) * 4;
-      d[o] = r; d[o + 1] = g; d[o + 2] = b; d[o + 3] = 255;
+      d[o] = r; d[o + 1] = g; d[o + 2] = b; d[o + 3] = alpha;
     }
   }
   ctx.putImageData(img, 0, 0);
@@ -281,10 +331,10 @@ window.addEventListener('keydown', (e) => {
 
 // ---- Sync UI & Delayed 2-Color Moody Background ----
 function darkenForBg([r, g, b]) {
-  const dr = Math.round(r * 0.36);
-  const dg = Math.round(g * 0.36);
-  const db = Math.round(b * 0.36);
-  if (Math.max(dr, dg, db) < 22) return [22, 24, 34];
+  const dr = Math.round(r * 0.20);
+  const dg = Math.round(g * 0.20);
+  const db = Math.round(b * 0.20);
+  if (Math.max(dr, dg, db) < 15) return [15, 16, 22];
   return [dr, dg, db];
 }
 
@@ -486,6 +536,8 @@ function drawSphereBlob(
         ctx.clip();
         const wheelR = Math.max(rx, ry);
         const wc = getColorWheelCanvas(wheelR, wheelHsv[2]);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(wc, -rx, -ry, rx * 2, ry * 2);
 
         // Reticle dot on the eye wheel
@@ -538,8 +590,15 @@ function drawSphereBlob(
         if (!isRightWheelPupil) ctx.rotate(side * pd.tilt);
 
         if (isRightWheelPupil) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.ellipse(0, 0, prx, pry, 0, 0, Math.PI * 2);
+          ctx.clip();
           const wc = getColorWheelCanvas(prx, wheelHsv[2]);
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
           ctx.drawImage(wc, -prx, -pry, prx * 2, pry * 2);
+          ctx.restore();
 
           const ang = (wheelHsv[0] * Math.PI) / 180;
           const kx = Math.cos(ang) * wheelHsv[1] * prx;
@@ -592,6 +651,7 @@ const heroState = {
   glanceAt: 0, glanceNext: 1400,
   blinkAt: -1e4, blinkNext: 2200,
   pokeAt: -1e4,
+  wakeStart: -1e9,
 };
 
 const miniDefs = [
@@ -754,7 +814,7 @@ function tickHero(now) {
   const tSec = now / 1000;
 
   const isMobile = layout.winW <= 600;
-  const dpr = Math.min(isMobile ? 1.5 : 2, window.devicePixelRatio || 1);
+  const dpr = Math.min(isMobile ? 2 : 2.5, window.devicePixelRatio || 1);
   const mainSize = layout.mainSize;
   const miniSize = layout.miniSize;
 
@@ -823,8 +883,40 @@ function tickHero(now) {
   heroState.pupYaw += (heroState.targetYaw + heroState.pupMicroX - heroState.pupYaw) * kPup;
   heroState.pupPitch += (heroState.targetPitch + heroState.pupMicroY - heroState.pupPitch) * kPup;
 
+  let wakeMainAlpha = 1;
+  let wakeMiniAlpha = 1;
+  let wakeCalloutAlpha = 1;
+  let wakeBlink = 0;
+  let wakeScale = 1;
+  let wakePupScale = 1;
+  let suppressBlink = false;
+
+  if (heroState.wakeStart === Infinity) {
+    wakeMainAlpha = 0;
+    wakeMiniAlpha = 0;
+    wakeCalloutAlpha = 0;
+    wakeBlink = 0.96;
+    wakeScale = 0.94;
+    wakePupScale = 0.86;
+    suppressBlink = true;
+  } else {
+    const w = now - heroState.wakeStart;
+    if (w >= 0 && w < 1400) {
+      wakeMainAlpha = clamp(w / 460, 0, 1);
+      wakeMiniAlpha = clamp((w - 300) / 560, 0, 1);
+      wakeCalloutAlpha = clamp((w - 560) / 520, 0, 1);
+      const scaleT = clamp(w / 620, 0, 1);
+      wakeScale = 0.94 + 0.06 * (1 - Math.pow(1 - scaleT, 3));
+      const openT = clamp((w - 300) / 620, 0, 1);
+      const easeOut = 1 - Math.pow(1 - openT, 3);
+      wakeBlink = 0.96 * (1 - easeOut);
+      wakePupScale = 0.86 + 0.14 * easeOut;
+    }
+    if (w >= 0 && w < 1600) suppressBlink = true;
+  }
+
   let blink = 0;
-  if (!reduceMotion) {
+  if (!reduceMotion && !suppressBlink) {
     if (now - heroState.blinkAt > heroState.blinkNext) {
       heroState.blinkAt = now;
       heroState.blinkNext = Math.random() < 0.12 ? 230 : 2300 + Math.random() * 3800;
@@ -849,7 +941,10 @@ function tickHero(now) {
 
   const blobR = mainSize * 0.5;
   const portraitMode = layout.stageW < layout.stageH * 0.82;
-  const orbitR = blobR * (portraitMode ? 1.38 : 1.28);
+  const orbitRx = portraitMode
+    ? Math.min(layout.stageW * 0.5 - miniSize * 0.5 - 14, blobR * 1.30)
+    : blobR * 1.24;
+  const orbitRy = portraitMode ? blobR * 1.36 : blobR * 1.24;
   const ratio = miniSize / mainSize;
   const invRatio = mainSize / miniSize;
 
@@ -874,7 +969,7 @@ function tickHero(now) {
     heroCtx, mainSize,
     heroState.irisYaw + swayYaw, heroState.irisPitch + swayPitch,
     heroState.pupYaw + swayYaw, heroState.pupPitch + swayPitch,
-    blink, smile, pokeSquash, pupBreath,
+    Math.max(blink, wakeBlink), smile, pokeSquash, pupBreath * wakePupScale,
     cfg.body, cfg.pupL, cfg.pupR, mainRenderShape,
     anchors, wheelMode,
   );
@@ -889,8 +984,8 @@ function tickHero(now) {
     miniAngles.push(ang);
     const relFloatX = reduceMotion ? 0 : Math.sin(tSec * 1.55 + idx * 2.1) * 4.5;
     const relFloatY = reduceMotion ? 0 : Math.cos(tSec * 1.35 + idx * 1.7) * 4.5;
-    const ox = mainFloatX * 0.35 + Math.cos(ang) * orbitR + relFloatX;
-    const oy = mainFloatY * 0.35 + Math.sin(ang) * orbitR + relFloatY;
+    const ox = mainFloatX * 0.35 + Math.cos(ang) * orbitRx + relFloatX;
+    const oy = mainFloatY * 0.35 + Math.sin(ang) * orbitRy + relFloatY;
     m.x = ox;
     m.y = oy;
 
@@ -912,7 +1007,7 @@ function tickHero(now) {
       renderShape = swapAnim.fromShape;
     }
 
-    m.el.style.opacity = miniSpotOpacity.toFixed(2);
+    m.el.style.opacity = (miniSpotOpacity * wakeMiniAlpha).toFixed(2);
     m.el.style.transform = `translate3d(${drawX.toFixed(1)}px, ${drawY.toFixed(1)}px, 0) scale(${drawScale.toFixed(3)}) rotate(${mRot.toFixed(2)}deg)`;
 
     const mc = m.el.querySelector('canvas');
@@ -936,8 +1031,9 @@ function tickHero(now) {
     drawSphereBlob(mg, miniRes, m.yaw, m.pitch, m.yaw, m.pitch, mb, 0, 0, 1, cfg.body, cfg.pupL, cfg.pupR, renderShape, null, null);
   }
 
-  // Main sphere transform (either swap arc or zoom-in for color wheel)
-  const wheelZoomScale = 1 + 0.25 * wheelZoomSmooth;
+  // Main sphere transform (either swap arc or zoom-in for color wheel + wake-up fade/scale)
+  const wheelZoomScale = (1 + 0.25 * wheelZoomSmooth) * wakeScale;
+  $('blobFrame').style.opacity = wakeMainAlpha.toFixed(2);
   if (swapAnim) {
     const tMini = miniDefs[swapAnim.idx];
     const dx = tMini.x - mainFloatX;
@@ -956,8 +1052,8 @@ function tickHero(now) {
   // Callout positions: desktop orbits outside mini-blobs with anti-overlap speed; mobile portrait stays cleanly at top & bottom arcs
   let eyePos, pupilPos;
   if (portraitMode) {
-    const arcY = Math.min(layout.stageH * 0.5 - 48, orbitR + miniSize * 0.58 + 32);
-    const maxArcX = Math.max(40, layout.stageW * 0.5 - 92);
+    const arcY = Math.min(layout.stageH * 0.5 - 58, orbitRy + miniSize * 0.55 + 42);
+    const maxArcX = Math.max(36, layout.stageW * 0.5 - 92);
     const swayX = reduceMotion ? 0 : Math.sin(tSec * 0.36) * maxArcX;
     eyePos = { x: swayX, y: -arcY };
     pupilPos = { x: -swayX, y: arcY };
@@ -965,30 +1061,34 @@ function tickHero(now) {
     if (!reduceMotion && !calloutHovered && !wheelMode) {
       let spd = 0.21;
       for (const ma of miniAngles) {
-        const diff = Math.abs(Math.atan2(Math.sin(calloutAngle - ma), Math.cos(calloutAngle - ma)));
-        if (diff < 0.38) spd = 0.14;
+        const diff1 = Math.abs(Math.atan2(Math.sin(calloutAngle - ma), Math.cos(calloutAngle - ma)));
+        const diff2 = Math.abs(Math.atan2(Math.sin(calloutAngle + Math.PI - ma), Math.cos(calloutAngle + Math.PI - ma)));
+        if (diff1 < 0.42 || diff2 < 0.42) spd = 0.14;
       }
       calloutAngle += dt * spd;
     }
-    const maxHalfW = Math.max(120, layout.stageW * 0.5 - 88);
-    const maxHalfH = Math.max(150, layout.stageH * 0.5 - 32);
-    const calloutR = Math.min(blobR * 1.82, Math.max(orbitR + miniSize * 0.72 + 24, Math.min(maxHalfW, maxHalfH * 1.12)));
+    const maxHalfW = Math.max(120, layout.stageW * 0.5 - 96);
+    const maxHalfH = Math.max(150, layout.stageH * 0.5 - 26);
+    const calloutRx = Math.min(maxHalfW, Math.max(orbitRx + miniSize * 0.65 + 78, blobR * 1.76));
+    const calloutRy = Math.min(maxHalfH, orbitRy + miniSize * 0.5 + 34);
     const calcPos = (theta) => ({
-      x: clamp(Math.cos(theta) * calloutR, -maxHalfW, maxHalfW),
-      y: clamp(Math.sin(theta) * calloutR * 0.90, -maxHalfH, maxHalfH),
+      x: clamp(Math.cos(theta) * calloutRx, -maxHalfW, maxHalfW),
+      y: clamp(Math.sin(theta) * calloutRy, -maxHalfH, maxHalfH),
     });
     eyePos = calcPos(calloutAngle);
     pupilPos = calcPos(calloutAngle + Math.PI);
   }
 
-  $('calloutEye').style.opacity = (calloutFade * 0.92).toFixed(2);
-  $('calloutPupil').style.opacity = (calloutFade * 0.92).toFixed(2);
+  const calloutAlpha = calloutFade * wakeCalloutAlpha;
+  $('calloutEye').style.opacity = (calloutAlpha * 0.92).toFixed(2);
+  $('calloutPupil').style.opacity = (calloutAlpha * 0.92).toFixed(2);
+  $('btnConnect').style.opacity = wakeCalloutAlpha.toFixed(2);
   $('calloutEye').style.transform = `translate(-50%, -50%) translate3d(${eyePos.x.toFixed(1)}px, ${eyePos.y.toFixed(1)}px, 0)`;
   $('calloutPupil').style.transform = `translate(-50%, -50%) translate3d(${pupilPos.x.toFixed(1)}px, ${pupilPos.y.toFixed(1)}px, 0)`;
 
   updateLeaderLines(anchors, mainFloatX, mainFloatY, (mainRotDeg * Math.PI) / 180, eyePos, pupilPos, dt);
   const swapFade = swapAnim ? (1 - Math.sin(swapE * Math.PI) * 0.9) : 1;
-  $('leaderSvg').style.opacity = (calloutFade * lineSwitchAlpha * swapFade).toFixed(2);
+  $('leaderSvg').style.opacity = (calloutAlpha * lineSwitchAlpha * swapFade).toFixed(2);
 
   requestAnimationFrame(tickHero);
 }
@@ -1558,6 +1658,8 @@ syncUi();
 updateConnUi();
 if (!charmName || params.has('intro')) {
   showIntro(false);
+} else if (!isDevMode) {
+  showLaunchSplash();
 }
 document.fonts?.ready.then(() => {
   if (isDevMode && $('txtTitle')) updateRingFromInputs($('txtTitle').value, $('txtArtist').value);

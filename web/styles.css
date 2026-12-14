@@ -1,6 +1,6 @@
 :root {
   color-scheme: dark;
-  --bg: #0b0c11;
+  --bg: #06070a;
   --border: rgba(255, 255, 255, 0.12);
   --border-strong: rgba(255, 255, 255, 0.24);
   --text: #f3f4f8;
@@ -67,9 +67,9 @@ button {
   pointer-events: none;
   z-index: 0;
   background:
-    radial-gradient(circle at 36% 42%, var(--bg-c1, #382204) 0%, transparent 58%),
-    radial-gradient(circle at 64% 58%, var(--bg-c2, #221d0b) 0%, transparent 58%),
-    #08090d;
+    radial-gradient(circle at 36% 42%, var(--bg-c1, #241604) 0%, transparent 54%),
+    radial-gradient(circle at 64% 58%, var(--bg-c2, #161207) 0%, transparent 54%),
+    #06070a;
 }
 
 /* ---- First-Launch Intro & Naming Overlay ---- */
@@ -79,7 +79,7 @@ button {
   z-index: 40;
   display: grid;
   place-items: center;
-  background: #08090d;
+  background: #06070a;
   opacity: 1;
   transition: opacity 0.5s ease;
 }
@@ -115,6 +115,11 @@ button {
 .intro-greet.charm-word {
   letter-spacing: 0.28em;
   font-weight: 400;
+}
+
+.intro-greet.pet-splash {
+  letter-spacing: 0.14em;
+  font-weight: 300;
 }
 
 .intro-rename {
@@ -238,8 +243,8 @@ body.dev-mode .stage {
 
 .hero-stage {
   position: relative;
-  width: min(96vw, 960px);
-  height: min(88dvh, 680px);
+  width: min(98vw, 1200px);
+  height: min(94dvh, 880px);
   min-height: 440px;
   display: grid;
   place-items: center;
@@ -262,13 +267,13 @@ body.dev-mode .stage {
 
 .blob-frame {
   position: relative;
-  width: clamp(250px, 50vmin, 410px);
+  width: clamp(290px, 55vmin, 480px);
   aspect-ratio: 1;
   border-radius: 50%;
   z-index: 2;
   display: grid;
   place-items: center;
-  will-change: transform;
+  will-change: transform, opacity;
 }
 
 #heroBlob {
@@ -285,9 +290,9 @@ body.dev-mode .stage {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: clamp(54px, 9.8vmin, 78px);
-  height: clamp(54px, 9.8vmin, 78px);
-  margin: calc(clamp(54px, 9.8vmin, 78px) * -0.5) 0 0 calc(clamp(54px, 9.8vmin, 78px) * -0.5);
+  width: clamp(60px, 10.5vmin, 90px);
+  height: clamp(60px, 10.5vmin, 90px);
+  margin: calc(clamp(60px, 10.5vmin, 90px) * -0.5) 0 0 calc(clamp(60px, 10.5vmin, 90px) * -0.5);
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -358,27 +363,28 @@ body.dev-mode .stage {
     height: 100dvh;
   }
   .blob-frame {
-    width: clamp(184px, 46vw, 220px);
+    width: clamp(210px, 58vw, 268px);
   }
   .mini-blob {
-    width: clamp(44px, 12vw, 56px);
-    height: clamp(44px, 12vw, 56px);
-    margin: calc(clamp(44px, 12vw, 56px) * -0.5) 0 0 calc(clamp(44px, 12vw, 56px) * -0.5);
+    width: clamp(48px, 13.5vw, 62px);
+    height: clamp(48px, 13.5vw, 62px);
+    margin: calc(clamp(48px, 13.5vw, 62px) * -0.5) 0 0 calc(clamp(48px, 13.5vw, 62px) * -0.5);
   }
 }
 
 /* ---- Boxless Floating HUD for In-Eye Color Wheel ---- */
 .wheel-hud {
   position: fixed;
-  bottom: max(22px, env(safe-area-inset-bottom));
-  left: 50%;
-  transform: translateX(-50%);
+  left: 0;
+  right: 0;
+  margin-inline: auto;
+  bottom: max(40px, calc(env(safe-area-inset-bottom) + 28px));
   z-index: 15;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
-  width: min(84vw, 260px);
+  gap: 12px;
+  width: min(82vw, 270px);
   animation: fadeUp 0.25s ease both;
 }
 
