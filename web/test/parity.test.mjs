@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  COVER_SIZE, RING_W, RING_H, OP, ST, PKT, EXPR_AUTO, SHAPES,
+  COVER_SIZE, RING_W, RING_H, MAP_MAX_BYTES, OP, ST, PKT, EXPR_AUTO, SHAPES,
 } from '../protocol.js';
 import { COLORWAYS, SHAPE_WEIGHT, PUPILS, EXPRS, RARE_FX } from '../expressions.js';
 
@@ -23,6 +23,7 @@ test('protocol constants match firmware/src/config.h and eyes.h', () => {
   assert.equal(COVER_SIZE, fwConst(configH, 'COVER_SIZE'));
   assert.equal(RING_W, fwConst(configH, 'RING_W'));
   assert.equal(RING_H, fwConst(configH, 'RING_H'));
+  assert.equal(MAP_MAX_BYTES, fwConst(configH, 'MAP_MAX_BYTES'));
   assert.equal(EXPR_AUTO, fwConst(eyesH, 'EXPR_AUTO'));
   assert.equal(EXPRS.length, fwConst(eyesH, 'EXPR_COUNT'));
   assert.equal(COLORWAYS.length, fwConst(eyesH, 'COLORWAY_COUNT'));
@@ -30,21 +31,24 @@ test('protocol constants match firmware/src/config.h and eyes.h', () => {
 
   const opPairs = [
     ['PLAYBACK', 'OP_PLAYBACK'], ['POSE', 'OP_POSE'], ['WAKE', 'OP_WAKE'], ['FX', 'OP_FX'],
+    ['MAP_MODE', 'OP_MAP_MODE'],
     ['COVER_BEGIN', 'OP_COVER_BEGIN'], ['COVER_COMMIT', 'OP_COVER_COMMIT'],
     ['RING_BEGIN', 'OP_RING_BEGIN'], ['RING_COMMIT', 'OP_RING_COMMIT'],
+    ['MAP_BEGIN', 'OP_MAP_BEGIN'], ['MAP_COMMIT', 'OP_MAP_COMMIT'],
     ['RESET', 'OP_RESET'], ['REROLL', 'OP_REROLL'], ['CLEAR_COVER', 'OP_CLEAR_COVER'],
   ];
   for (const [jsKey, fwName] of opPairs) assert.equal(OP[jsKey], fwConst(configH, fwName));
 
   const stPairs = [
-    ['COVER_OK', 'ST_COVER_OK'], ['RING_OK', 'ST_RING_OK'],
-    ['COVER_BAD', 'ST_COVER_BAD'], ['RING_BAD', 'ST_RING_BAD'],
+    ['COVER_OK', 'ST_COVER_OK'], ['RING_OK', 'ST_RING_OK'], ['MAP_OK', 'ST_MAP_OK'],
+    ['COVER_BAD', 'ST_COVER_BAD'], ['RING_BAD', 'ST_RING_BAD'], ['MAP_BAD', 'ST_MAP_BAD'],
     ['MODE', 'ST_MODE'],
   ];
   for (const [jsKey, fwName] of stPairs) assert.equal(ST[jsKey], fwConst(configH, fwName));
 
   assert.equal(PKT.COVER, fwConst(configH, 'PKT_COVER'));
   assert.equal(PKT.RING, fwConst(configH, 'PKT_RING'));
+  assert.equal(PKT.MAP, fwConst(configH, 'PKT_MAP'));
 });
 
 test('100 colorways match COLORWAYS[] in firmware/src/eyes.cpp', () => {

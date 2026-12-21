@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap">
-  <link rel="stylesheet" href="./styles.css?v=13">
+  <link rel="stylesheet" href="./styles.css?v=14">
 </head>
 <body>
   <div class="ambient" aria-hidden="true"></div>
@@ -68,6 +68,7 @@
 
   <main class="stage" id="stage">
     <div class="hero-stage" id="heroStage">
+      <canvas class="stage-map-canvas" id="stageMapCanvas" aria-hidden="true"></canvas>
       <svg class="leader-svg" id="leaderSvg" aria-hidden="true">
         <line class="leader-line" id="lineEye" x1="0" y1="0" x2="0" y2="0"></line>
         <line class="leader-line" id="linePupil" x1="0" y1="0" x2="0" y2="0"></line>
@@ -113,6 +114,8 @@
       <input type="range" class="shade-slider" id="wheelVal" min="10" max="100" value="95" aria-label="Color brightness">
       <button type="button" class="text-action" id="btnWheelDone">done</button>
     </div>
+
+    <div class="map-area-label" id="mapAreaLabel" aria-live="polite"></div>
   </main>
 
   <!-- Hidden Phone Vinyl Test Overlay (Vol+ & Vol- together on Android, or 5 taps on name) -->
@@ -151,6 +154,7 @@
             <button type="button" class="chip active" data-preview="auto" id="pvAuto">Follow</button>
             <button type="button" class="chip" data-preview="idle" id="pvIdle">Eyes</button>
             <button type="button" class="chip" data-preview="vinyl" id="pvVinyl">Vinyl</button>
+            <button type="button" class="chip" data-preview="map" id="pvMap">Map</button>
           </div>
         </div>
         <div class="sim-bezel">
@@ -229,6 +233,24 @@
         </div>
       </section>
 
+      <section class="dev-card">
+        <div class="dev-card-head">
+          <h3>Vector Map Bench</h3>
+        </div>
+        <div class="dev-stack">
+          <div class="row2">
+            <label class="dev-field"><span>Latitude</span><input type="text" id="txtMapLat" placeholder="Auto (GPS)"></label>
+            <label class="dev-field"><span>Longitude</span><input type="text" id="txtMapLon" placeholder="Auto (GPS)"></label>
+          </div>
+          <div class="chip-row">
+            <button type="button" class="btn-dev" id="btnMapGeo">Use My Location</button>
+            <button type="button" class="btn-dev" id="btnMapFetch">Fetch OSM</button>
+            <button type="button" class="btn-dev primary" id="btnMapFlip">Toggle Map</button>
+          </div>
+          <p class="map-bench-status" id="mapBenchStatus">16 roads · demo · ready</p>
+        </div>
+      </section>
+
       <section class="dev-card dev-wide">
         <div class="dev-card-head">
           <h3>Expressions (50) &amp; Rare FX (20)</h3>
@@ -244,6 +266,6 @@
     </div>
   </aside>
 
-  <script type="module" src="./app.js?v=12"></script>
+  <script type="module" src="./app.js?v=14"></script>
 </body>
 </html>

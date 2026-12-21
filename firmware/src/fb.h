@@ -115,6 +115,35 @@ struct FrameBuf {
     }
   }
 
+  void drawLine(int x0, int y0, int x1, int y1, uint16_t c, int thickness = 1) {
+    int dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+    int dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+    int err = dx + dy;
+    const int rad = thickness > 1 ? (thickness / 2) : 0;
+    for (;;) {
+      if (rad == 0) put(x0, y0, c);
+      else disc(x0, y0, rad, c);
+      if (x0 == x1 && y0 == y1) break;
+      int e2 = 2 * err;
+      if (e2 >= dy) { err += dy; x0 += sx; }
+      if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+  }
+
+  void drawCircleOutline(int cx, int cy, int r, uint16_t c) {
+    if (r <= 0) return;
+    int x = r, y = 0, err = 1 - r;
+    while (x >= y) {
+      put(cx + x, cy + y, c); put(cx + y, cy + x, c);
+      put(cx - y, cy + x, c); put(cx - x, cy + y, c);
+      put(cx - x, cy - y, c); put(cx - y, cy - x, c);
+      put(cx + y, cy - x, c); put(cx + x, cy - y, c);
+      y++;
+      if (err < 0) err += 2 * y + 1;
+      else { x--; err += 2 * (y - x) + 1; }
+    }
+  }
+
   // blank everything outside radius r around the screen centre (iris wipe)
   void maskOutside(int r) {
     if (r >= 120) return;

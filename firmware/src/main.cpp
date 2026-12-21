@@ -8,6 +8,7 @@
 #include "fb.h"
 #include "eyes.h"
 #include "vinyl.h"
+#include "map_view.h"
 #include "ble_link.h"
 
 // ---------------- display ----------------
@@ -55,11 +56,12 @@ static LGFX_Sprite canvas(&tft);
 static FrameBuf fb;
 
 // ---------------- app state ----------------
-enum Mode : uint8_t { M_IDLE = 0, M_VINYL = 1 };
+enum Mode : uint8_t { M_IDLE = 0, M_VINYL = 1, M_MAP = 2 };
 enum Phase : uint8_t { P_NONE, P_OUT, P_IN };
 
 static EyeEngine eyes;
 static VinylRenderer vinyl;
+static MapRenderer mapView;
 static BleLink ble;
 static Preferences prefs;
 
@@ -67,6 +69,9 @@ static CharmConfig cfg;
 static uint32_t eyeSeed = 0;
 static uint8_t* coverActive = nullptr;
 static uint8_t* ringActive = nullptr;
+static uint8_t* mapActive = nullptr;
+static uint16_t mapActiveLen = 0;
+static bool mapModeActive = false;
 static bool haveCover = false;
 
 static Mode mode = M_IDLE;
@@ -110,6 +115,7 @@ static void saveConfigIfDue(uint32_t now) {
 static void applyConfig() {
   eyes.setConfig(cfg);
   vinyl.setSpin(cfg.spin * 2.0f);
+  mapView.setFallbackPin(cfg.body[0], cfg.body[1], cfg.body[2]);
   ble.publishConfig(cfg);
 }
 
@@ -148,10 +154,12 @@ void setup() {
   // All large buffers are allocated once, here, BEFORE the BLE stack grabs its heap.
   coverActive = (uint8_t*)heap_caps_malloc(COVER_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   ringActive = (uint8_t*)heap_caps_calloc(1, RING_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-  if (!coverActive || !ringActive || !vinyl.begin(&fb)) {
+  mapActive = (uint8_t*)heap_caps_calloc(1, MAP_MAX_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (!coverActive || !ringActive || !mapActive || !vinyl.begin(&fb)) {
     Serial.println("buffer alloc failed");
     for (;;) delay(1000);
   }
+  mapView.begin(&fb);
   memset(coverActive, 0, COVER_BYTES);
   logHeap("pre-ble");
 
@@ -214,21 +222,29 @@ static void handleEvents(uint32_t now) {
   if (ev & EV_RING) {
     if (ble.finishRing(ringActive)) vinyl.setRing(ringActive);
   }
+  if (ev & EV_MAP_MODE) {
+    uint8_t tod = 2;
+    ble.getMapMode(mapModeActive, tod);
+    mapView.setTimeOfDay(tod);
+  }
+  if (ev & EV_MAP_DATA) {
+    if (ble.finishMap(mapActive, mapActiveLen)) mapView.setMapData(mapActive, mapActiveLen);
+  }
 }
 
 static void updateMode(uint32_t now, float dt) {
-  const bool wantV = wantVinyl(now);
+  const Mode target = wantVinyl(now) ? M_VINYL : (mapModeActive ? M_MAP : M_IDLE);
   if (phase == P_NONE) {
-    if ((mode == M_VINYL) != wantV) phase = P_OUT;
+    if (mode != target) phase = P_OUT;
   }
   if (phase == P_OUT) {
     reveal -= dt / 0.22f;
     if (reveal <= 0) {
       reveal = 0;
-      mode = wantV ? M_VINYL : M_IDLE;
+      mode = target;
       phase = P_IN;
       ble.notify(ST_MODE, mode);
-      Serial.printf("mode -> %s\n", mode == M_VINYL ? "vinyl" : "idle");
+      Serial.printf("mode -> %s\n", mode == M_VINYL ? "vinyl" : (mode == M_MAP ? "map" : "idle"));
     }
   } else if (phase == P_IN) {
     reveal += dt / 0.35f;
@@ -249,6 +265,7 @@ void loop() {
   updateMode(t0, dt);
 
   if (mode == M_VINYL) { vinyl.update(dt); vinyl.render(); }
+  else if (mode == M_MAP) { mapView.update(dt); mapView.render(); }
   else { eyes.update(t0, dt); eyes.render(); }
   if (reveal < 1.0f) {
     float e = reveal * reveal * (3 - 2 * reveal);

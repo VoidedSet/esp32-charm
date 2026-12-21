@@ -41,7 +41,8 @@ bool BleLink::begin(const CharmConfig& cfg) {
   cfg_ = cfg;
   coverStage = (uint8_t*)heap_caps_malloc(COVER_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   ringStage = (uint8_t*)heap_caps_malloc(RING_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-  if (!coverStage || !ringStage) return false;
+  mapStage = (uint8_t*)heap_caps_malloc(MAP_MAX_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (!coverStage || !ringStage || !mapStage) return false;
 
   NimBLEDevice::init("Charm");
   NimBLEDevice::setMTU(247);
@@ -97,6 +98,7 @@ CharmConfig BleLink::getConfig() { portENTER_CRITICAL(&g_mux); CharmConfig c = c
 PlaybackMsg BleLink::getPlayback() { portENTER_CRITICAL(&g_mux); PlaybackMsg p = play_; portEXIT_CRITICAL(&g_mux); return p; }
 void BleLink::getPose(uint8_t& id, uint8_t& hold) { portENTER_CRITICAL(&g_mux); id = poseId_; hold = poseHold_; portEXIT_CRITICAL(&g_mux); }
 uint8_t BleLink::getFx() { portENTER_CRITICAL(&g_mux); uint8_t f = fxId_; portEXIT_CRITICAL(&g_mux); return f; }
+void BleLink::getMapMode(bool& active, uint8_t& tod) { portENTER_CRITICAL(&g_mux); active = mapActive_; tod = mapTod_; portEXIT_CRITICAL(&g_mux); }
 
 void BleLink::publishConfig(const CharmConfig& c) {
   if (chCfg) chCfg->setValue((const uint8_t*)&c, sizeof(c));
@@ -112,7 +114,7 @@ void BleLink::notify(uint8_t code, uint8_t a, uint8_t b, uint8_t c) {
 void BleLink::onConnect(uint16_t) {
   portENTER_CRITICAL(&g_mux);
   connected_ = true;
-  coverRx_ = ringRx_ = coverPending_ = ringPending_ = false;
+  coverRx_ = ringRx_ = mapRx_ = coverPending_ = ringPending_ = mapPending_ = false;
   events_ |= EV_CONNECT;
   portEXIT_CRITICAL(&g_mux);
 }
@@ -120,7 +122,7 @@ void BleLink::onConnect(uint16_t) {
 void BleLink::onDisconnect() {
   portENTER_CRITICAL(&g_mux);
   connected_ = false; needAdvertise_ = true;
-  coverRx_ = ringRx_ = coverPending_ = ringPending_ = false;
+  coverRx_ = ringRx_ = mapRx_ = coverPending_ = ringPending_ = mapPending_ = false;
   events_ |= EV_DISCONNECT;
   portEXIT_CRITICAL(&g_mux);
 }
@@ -167,8 +169,18 @@ void BleLink::onControlWrite(const uint8_t* d, size_t n) {
         portEXIT_CRITICAL(&g_mux);
       }
       break;
+    case OP_MAP_MODE:
+      if (n >= 2) {
+        portENTER_CRITICAL(&g_mux);
+        mapActive_ = d[1] != 0;
+        mapTod_ = n >= 3 ? (d[2] % 3) : 2;
+        events_ |= EV_MAP_MODE;
+        portEXIT_CRITICAL(&g_mux);
+      }
+      break;
     case OP_COVER_BEGIN: if (!coverPending_) { coverCount_ = 0; coverOverflow_ = false; coverRx_ = true; } break;
     case OP_RING_BEGIN:  if (!ringPending_)  { ringCount_ = 0;  ringOverflow_ = false;  ringRx_ = true; } break;
+    case OP_MAP_BEGIN:   if (!mapPending_)   { mapCount_ = 0;   mapOverflow_ = false;   mapRx_ = true; } break;
     case OP_COVER_COMMIT:
       if (n >= 5 && coverRx_) {
         coverLen_ = d[1] | (d[2] << 8); coverSum_ = d[3] | (d[4] << 8);
@@ -179,6 +191,12 @@ void BleLink::onControlWrite(const uint8_t* d, size_t n) {
       if (n >= 5 && ringRx_) {
         ringLen_ = d[1] | (d[2] << 8); ringSum_ = d[3] | (d[4] << 8);
         ringRx_ = false; ringPending_ = true; raise(EV_RING);
+      }
+      break;
+    case OP_MAP_COMMIT:
+      if (n >= 5 && mapRx_) {
+        mapLen_ = d[1] | (d[2] << 8); mapSum_ = d[3] | (d[4] << 8);
+        mapRx_ = false; mapPending_ = true; raise(EV_MAP_DATA);
       }
       break;
     case OP_RESET: raise(EV_RESET); break;
@@ -200,6 +218,10 @@ void BleLink::onDataWrite(const uint8_t* d, size_t n) {
     if (off != ringCount_ || off + len > (uint32_t)RING_BYTES) { ringOverflow_ = true; return; }
     memcpy(ringStage + off, d + 3, len);
     ringCount_ += len;
+  } else if (type == PKT_MAP && mapRx_ && !mapPending_) {
+    if (off != mapCount_ || off + len > (uint32_t)MAP_MAX_BYTES) { mapOverflow_ = true; return; }
+    memcpy(mapStage + off, d + 3, len);
+    mapCount_ += len;
   }
 }
 
@@ -223,5 +245,18 @@ bool BleLink::finishRing(uint8_t*& active) {
   if (ok) { uint8_t* t = active; active = ringStage; ringStage = t; }
   ringPending_ = false;
   notify(ok ? ST_RING_OK : ST_RING_BAD);
+  return ok;
+}
+
+bool BleLink::finishMap(uint8_t*& active, uint16_t& activeLen) {
+  if (!mapPending_) return false;
+  bool ok = !mapOverflow_ && mapLen_ >= 12 && mapLen_ <= MAP_MAX_BYTES &&
+            mapCount_ == mapLen_ && fletcher16(mapStage, mapLen_) == mapSum_;
+  if (ok) {
+    uint8_t* t = active; active = mapStage; mapStage = t;
+    activeLen = mapLen_;
+  }
+  mapPending_ = false;
+  notify(ok ? ST_MAP_OK : ST_MAP_BAD);
   return ok;
 }

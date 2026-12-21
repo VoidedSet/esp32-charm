@@ -1,7 +1,7 @@
 import {
   UUID, OP, ST, PKT,
   fletcher16, encodeConfig, decodeConfig,
-  ctlPlayback, ctlPose, ctlFx, ctlSimple, ctlCommit, packets,
+  ctlPlayback, ctlPose, ctlFx, ctlMapMode, ctlSimple, ctlCommit, packets,
 } from './protocol.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -256,6 +256,16 @@ export class CharmBle {
     return this.writeControl(ctlSimple(OP.CLEAR_COVER));
   }
 
+  async sendMapMode(active, timeOfDay = 0) {
+    return this.writeControl(ctlMapMode(active, timeOfDay));
+  }
+
+  async sendMapData(bytes, onProgress) {
+    return this.transferBlob(
+      PKT.MAP, OP.MAP_BEGIN, OP.MAP_COMMIT, ST.MAP_OK, ST.MAP_BAD, bytes, onProgress,
+    );
+  }
+
   async sendPlayback(playing, accentRgb, textRgb = null) {
     this.lastPlayback = { playing, accentRgb: [...accentRgb], textRgb: textRgb ? [...textRgb] : null };
     if (playing) {
@@ -347,7 +357,8 @@ export class CharmBle {
         await this.chars.control.writeValueWithResponse(ctlCommit(commitOp, bytes.length, sum));
         const res = await ackPromise;
         if (res === okCode) return true;
-        this.log(`Checksum mismatch on ${type === PKT.COVER ? 'cover' : 'ring'}, retrying...`);
+        const label = type === PKT.COVER ? 'cover' : (type === PKT.MAP ? 'map' : 'ring');
+        this.log(`Checksum mismatch on ${label}, retrying...`);
       }
       throw new Error('Transfer failed after retry');
     });

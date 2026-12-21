@@ -1,10 +1,13 @@
-import { SHAPES, EXPR_AUTO, COVER_SIZE, defaultConfig } from './protocol.js';
+import { SHAPES, EXPR_AUTO, COVER_SIZE, MAP_MAX_BYTES, defaultConfig } from './protocol.js';
 import {
   EXPRS, RARE_FX, PUPILS, targetForExpr, drawEyesPreview, drawVinylPreview,
 } from './expressions.js';
 import {
   rgbaToRgb565BE, vinylPalette, formatRingLabel, renderRingBitmap, coverImageData, loadImage,
 } from './imaging.js';
+import {
+  getTimeOfDay, generateDemoRoads, fetchOsmRoads, fetchAreaName, encodeMapPacket, drawStageMap, drawMapPreview240,
+} from './map.js';
 import { nameColor, randomHarmoniousPair } from './color-names.js';
 import { CharmBle } from './ble.js';
 import { SpotifyBridge } from './spotify.js';
@@ -80,6 +83,28 @@ let wheelCenter = { x: 0, y: 0, r: 60 }; // in heroStage coordinates relative to
 let wheelDragging = false;
 let cachedWheelCanvas = null;
 let cachedWheelKey = '';
+
+// GTA 5-style zoom-out stage map state
+let mapActive = false;
+let mapZoom = 0; // 0 = full charm, 1 = zoomed-out map + miniature avatar
+let mapAnim = null; // { startAt, from, to, dur }
+const easeInOutQuart = (t) => (t < 0.5 ? 8 * t * t * t * t : 1 - Math.pow(-2 * t + 2, 4) / 2);
+let mapAreaName = 'nearby';
+let mapLat = null;
+let mapLon = null;
+let mapRoads = generateDemoRoads(1);
+let mapStageRoads = mapRoads;
+let mapSource = 'demo';
+let mapLoading = false;
+let mapLastFetchAt = 0;
+let mapPacket = encodeMapPacket(mapRoads, { timeOfDay: getTimeOfDay('auto').id, hasFix: false, pinRgb: cfg.body });
+const mapPan = { x: 0, y: 0, targetX: 0, targetY: 0, dragging: false, startX: 0, startY: 0, baseX: 0, baseY: 0 };
+let lastHeroTapAt = 0;
+let lastHeroTapX = 0;
+let lastHeroTapY = 0;
+let lastMapTapAt = 0;
+let lastMapTapX = 0;
+let lastMapTapY = 0;
 
 function loadCharmName() {
   try {
@@ -415,8 +440,111 @@ function syncUi() {
 
   document.title = charmName || 'charm';
   updateFavicon();
+  rebuildMapPacket();
 
   if (isDevMode) syncDevUi();
+}
+
+function rebuildMapPacket() {
+  const tod = getTimeOfDay('auto');
+  mapPacket = encodeMapPacket(mapRoads, {
+    timeOfDay: tod.id,
+    hasFix: mapSource === 'live',
+    scaleMeters: 520,
+    pinRgb: cfg.body,
+  });
+  const st = $('mapBenchStatus');
+  if (st) {
+    st.textContent = `${mapStageRoads.length} roads · ${mapAreaName} · ${mapSource} · ${mapPacket.length} B / ${MAP_MAX_BYTES} B`;
+  }
+  const areaEl = $('mapAreaLabel');
+  if (areaEl) areaEl.textContent = mapAreaName;
+}
+
+async function refreshMapLocationAndRoads({ requestGeo = true, syncBle = false } = {}) {
+  if (mapLoading) return;
+  mapLoading = true;
+  const st = $('mapBenchStatus');
+  if (st) st.textContent = 'Locating & fetching OSM roads...';
+
+  try {
+    if (requestGeo && (mapLat === null || mapLon === null) && navigator.geolocation) {
+      await new Promise((resolve) => {
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            mapLat = pos.coords.latitude;
+            mapLon = pos.coords.longitude;
+            if ($('txtMapLat')) $('txtMapLat').value = mapLat.toFixed(5);
+            if ($('txtMapLon')) $('txtMapLon').value = mapLon.toFixed(5);
+            resolve();
+          },
+          () => resolve(),
+          { enableHighAccuracy: true, timeout: 4500, maximumAge: 60000 },
+        );
+      });
+    }
+
+    if (mapLat !== null && mapLon !== null) {
+      const [res, area] = await Promise.all([
+        fetchOsmRoads(mapLat, mapLon, 520),
+        fetchAreaName(mapLat, mapLon),
+      ]);
+      mapRoads = res.roads;
+      mapStageRoads = res.stageRoads || res.roads;
+      mapSource = res.source;
+      mapAreaName = area || 'nearby';
+      mapLastFetchAt = performance.now();
+    } else {
+      mapRoads = generateDemoRoads(1);
+      mapStageRoads = mapRoads;
+      mapSource = 'demo';
+      mapAreaName = 'nearby';
+    }
+  } finally {
+    mapLoading = false;
+    rebuildMapPacket();
+  }
+
+  if (syncBle && ble.connected) {
+    const tod = getTimeOfDay('auto');
+    try {
+      await ble.sendMapData(mapPacket);
+      await ble.sendMapMode(mapActive, tod.id);
+    } catch (e) {
+      log(e.message);
+    }
+  }
+}
+
+function toggleMapMode(forceState = null) {
+  if (wheelMode || swapAnim) return;
+  mapActive = forceState === null ? !mapActive : Boolean(forceState);
+  mapAnim = { startAt: performance.now(), from: mapZoom, to: mapActive ? 1 : 0, dur: 760 };
+  if (!mapActive) {
+    mapPan.dragging = false;
+    mapPan.targetX = 0;
+    mapPan.targetY = 0;
+  }
+  const stageMap = $('stageMapCanvas');
+  if (stageMap) {
+    stageMap.style.pointerEvents = mapActive ? 'auto' : 'none';
+    stageMap.style.cursor = mapActive ? 'grab' : '';
+  }
+  const btnFlip = $('btnMapFlip');
+  if (btnFlip) btnFlip.textContent = mapActive ? 'Zoom to Charm' : 'Toggle Map';
+  updateConnUi();
+
+  const tod = getTimeOfDay('auto');
+  if (mapActive) {
+    const stale = !mapLastFetchAt || (performance.now() - mapLastFetchAt) > 60000;
+    if (stale) {
+      refreshMapLocationAndRoads({ requestGeo: true, syncBle: true });
+      return;
+    }
+  }
+  if (ble.connected) {
+    ble.sendMapMode(mapActive, tod.id).catch((e) => log(e.message));
+  }
 }
 
 function updateConnUi() {
@@ -428,7 +556,8 @@ function updateConnUi() {
   const badge = $('modeBadge');
   if (badge) {
     const showVinyl = on ? deviceMode === 1 : playing;
-    badge.textContent = showVinyl ? 'Vinyl Mode' : 'Idle Pet';
+    const showMap = on ? deviceMode === 2 : (!playing && mapActive);
+    badge.textContent = showVinyl ? 'Vinyl Mode' : (showMap ? 'Vector Map' : 'Idle Pet');
     badge.classList.toggle('vinyl', showVinyl);
   }
 }
@@ -745,9 +874,63 @@ heroCanvas.addEventListener('pointerdown', (e) => {
     return;
   }
 
-  heroState.pokeAt = performance.now();
+  const now = performance.now();
+  if (!swapAnim && (now - lastHeroTapAt) < 320 && Math.hypot(e.clientX - lastHeroTapX, e.clientY - lastHeroTapY) < 28) {
+    lastHeroTapAt = 0;
+    heroState.pokeAt = -1e4;
+    toggleMapMode();
+    return;
+  }
+  lastHeroTapAt = now;
+  lastHeroTapX = e.clientX;
+  lastHeroTapY = e.clientY;
+
+  heroState.pokeAt = now;
   if (ble.connected) ble.wake().catch((err) => log(err.message));
 });
+
+const stageMapCanvas = $('stageMapCanvas');
+const stageMapCtx = stageMapCanvas ? stageMapCanvas.getContext('2d') : null;
+if (stageMapCanvas) {
+  stageMapCanvas.addEventListener('pointerdown', (e) => {
+    if (!mapActive) return;
+    const now = performance.now();
+    if ((now - lastMapTapAt) < 320 && Math.hypot(e.clientX - lastMapTapX, e.clientY - lastMapTapY) < 28) {
+      lastMapTapAt = 0;
+      toggleMapMode(false);
+      return;
+    }
+    lastMapTapAt = now;
+    lastMapTapX = e.clientX;
+    lastMapTapY = e.clientY;
+
+    mapPan.dragging = true;
+    mapPan.startX = e.clientX;
+    mapPan.startY = e.clientY;
+    mapPan.baseX = mapPan.targetX;
+    mapPan.baseY = mapPan.targetY;
+    stageMapCanvas.style.cursor = 'grabbing';
+    stageMapCanvas.setPointerCapture?.(e.pointerId);
+  });
+
+  stageMapCanvas.addEventListener('pointermove', (e) => {
+    pointer.x = e.clientX;
+    pointer.y = e.clientY;
+    pointer.active = true;
+    pointer.at = performance.now();
+    if (!mapActive || !mapPan.dragging) return;
+    mapPan.targetX = clamp(mapPan.baseX + (e.clientX - mapPan.startX), -130, 130);
+    mapPan.targetY = clamp(mapPan.baseY + (e.clientY - mapPan.startY), -130, 130);
+  });
+
+  const endMapDrag = () => {
+    if (!mapPan.dragging) return;
+    mapPan.dragging = false;
+    stageMapCanvas.style.cursor = mapActive ? 'grab' : '';
+  };
+  stageMapCanvas.addEventListener('pointerup', endMapDrag);
+  stageMapCanvas.addEventListener('pointercancel', endMapDrag);
+}
 
 // Tapping outside the face/HUD dismisses the color wheel cleanly
 $('stage').addEventListener('pointerdown', (e) => {
@@ -989,6 +1172,73 @@ function tickHero(now) {
     }
   }
 
+  if (mapAnim) {
+    const rawT = clamp((now - mapAnim.startAt) / mapAnim.dur, 0, 1);
+    mapZoom = mapAnim.from + (mapAnim.to - mapAnim.from) * easeInOutQuart(rawT);
+    if (rawT >= 1) mapAnim = null;
+  } else {
+    mapZoom = mapActive ? 1 : 0;
+  }
+  const mapZoomE = clamp(mapZoom, 0, 1);
+  const mapFade = clamp(1 - mapZoomE * 1.9, 0, 1);
+
+  // Subtle idle drift + mouse/touch parallax & pan when in map mode
+  let idleDriftX = 0, idleDriftY = 0;
+  if (!reduceMotion && mapZoom > 0.01) {
+    idleDriftX = Math.sin(tSec * 0.42) * 7.5;
+    idleDriftY = Math.cos(tSec * 0.34) * 5.5;
+  }
+  if (!mapPan.dragging) {
+    if (mapActive && pointerLive) {
+      const px = clamp((pointer.x - layout.winW * 0.5) / Math.max(160, layout.winW * 0.5), -1, 1);
+      const py = clamp((pointer.y - layout.winH * 0.5) / Math.max(160, layout.winH * 0.5), -1, 1);
+      mapPan.targetX += (-px * 18 - mapPan.targetX) * (1 - Math.pow(1 - 0.04, dt * 60));
+      mapPan.targetY += (-py * 14 - mapPan.targetY) * (1 - Math.pow(1 - 0.04, dt * 60));
+    } else {
+      mapPan.targetX *= Math.pow(0.94, dt * 60);
+      mapPan.targetY *= Math.pow(0.94, dt * 60);
+    }
+  }
+  mapPan.x += (mapPan.targetX - mapPan.x) * (1 - Math.pow(1 - 0.16, dt * 60));
+  mapPan.y += (mapPan.targetY - mapPan.y) * (1 - Math.pow(1 - 0.16, dt * 60));
+
+  // Render full-stage organic map behind the charm when zoomed out
+  if (stageMapCanvas && stageMapCtx) {
+    if (mapZoom > 0.005) {
+      const sw = layout.stageW;
+      const sh = layout.stageH;
+      const mdpr = Math.min(2, window.devicePixelRatio || 1);
+      const tw = Math.round(sw * mdpr);
+      const th = Math.round(sh * mdpr);
+      if (stageMapCanvas.width !== tw || stageMapCanvas.height !== th) {
+        stageMapCanvas.width = tw;
+        stageMapCanvas.height = th;
+      }
+      stageMapCtx.setTransform(mdpr, 0, 0, mdpr, 0, 0);
+      const rect = stageMapCanvas.getBoundingClientRect();
+      drawStageMap(
+        stageMapCtx, sw, sh,
+        {
+          roads: mapStageRoads,
+          zoomProgress: mapZoomE,
+          panX: mapPan.x,
+          panY: mapPan.y,
+          idleDriftX,
+          idleDriftY,
+          pointerActive: pointerLive,
+          pointerX: pointer.x - rect.left,
+          pointerY: pointer.y - rect.top,
+        },
+        cfg.body, now,
+      );
+      stageMapCanvas.style.opacity = clamp(mapZoom * 1.35, 0, 1).toFixed(3);
+    } else if (stageMapCanvas.style.opacity !== '0') {
+      stageMapCanvas.style.opacity = '0';
+    }
+  }
+  const areaEl = $('mapAreaLabel');
+  if (areaEl) areaEl.style.opacity = clamp((mapZoom - 0.35) / 0.65, 0, 1).toFixed(2);
+
   const anchors = {};
   const mainRenderShape = swapAnim ? swapAnim.prevMainShape : cfg.shape;
   drawSphereBlob(
@@ -1001,8 +1251,8 @@ function tickHero(now) {
   );
 
   // Orbiting 3 mini-blobs: stay moving, gently dimmed out of spotlight during wheelMode!
-  const miniSpotOpacity = 1 - 0.72 * wheelZoomSmooth;
-  const calloutFade = clamp(1 - wheelZoomSmooth * 1.4, 0, 1);
+  const miniSpotOpacity = (1 - 0.72 * wheelZoomSmooth) * mapFade;
+  const calloutFade = clamp(1 - wheelZoomSmooth * 1.4, 0, 1) * mapFade;
   const miniAngles = [];
   for (let idx = 0; idx < miniDefs.length; idx++) {
     const m = miniDefs[idx];
@@ -1010,8 +1260,9 @@ function tickHero(now) {
     miniAngles.push(ang);
     const relFloatX = reduceMotion ? 0 : Math.sin(tSec * 1.55 + idx * 2.1) * 4.5;
     const relFloatY = reduceMotion ? 0 : Math.cos(tSec * 1.35 + idx * 1.7) * 4.5;
-    const ox = mainFloatX * 0.35 + Math.cos(ang) * orbitRx + relFloatX;
-    const oy = mainFloatY * 0.35 + Math.sin(ang) * orbitRy + relFloatY;
+    const orbitExpand = 1 + mapZoomE * 0.35;
+    const ox = mainFloatX * 0.35 + Math.cos(ang) * orbitRx * orbitExpand + relFloatX;
+    const oy = mainFloatY * 0.35 + Math.sin(ang) * orbitRy * orbitExpand + relFloatY;
     m.x = ox;
     m.y = oy;
 
@@ -1034,6 +1285,7 @@ function tickHero(now) {
     }
 
     m.el.style.opacity = (miniSpotOpacity * wakeMiniAlpha).toFixed(2);
+    m.el.style.pointerEvents = mapActive ? 'none' : '';
     m.el.style.transform = `translate3d(${drawX.toFixed(1)}px, ${drawY.toFixed(1)}px, 0) scale(${drawScale.toFixed(3)}) rotate(${mRot.toFixed(2)}deg)`;
 
     const mc = m.el.querySelector('canvas');
@@ -1057,8 +1309,13 @@ function tickHero(now) {
     drawSphereBlob(mg, miniRes, m.yaw, m.pitch, m.yaw, m.pitch, mb, 0, 0, 1, cfg.body, cfg.pupL, cfg.pupR, renderShape, null, null);
   }
 
-  // Main sphere transform (either swap arc or zoom-in for color wheel + wake-up fade/scale)
-  const wheelZoomScale = (1 + 0.25 * wheelZoomSmooth) * wakeScale;
+  // Main sphere transform (swap arc, or GTA 5 zoom-out to miniature map avatar)
+  const avatarScale = clamp(54 / mainSize, 0.14, 0.24);
+  const baseScale = (1 + 0.25 * wheelZoomSmooth) * wakeScale;
+  const finalScale = baseScale * Math.pow(avatarScale / baseScale, mapZoomE);
+  const blobX = mainFloatX * (1 - mapZoomE * 0.75) + (mapPan.x + idleDriftX) * mapZoomE;
+  const blobY = mainFloatY * (1 - mapZoomE * 0.75) + (mapPan.y + idleDriftY) * mapZoomE;
+  const blobRot = mainRotDeg * (1 - mapZoomE * 0.75);
   $('blobFrame').style.opacity = wakeMainAlpha.toFixed(2);
   if (swapAnim) {
     const tMini = miniDefs[swapAnim.idx];
@@ -1072,7 +1329,7 @@ function tickHero(now) {
     const mScale = 1 + (ratio - 1) * swapE;
     $('blobFrame').style.transform = `translate3d(${mx.toFixed(1)}px, ${my.toFixed(1)}px, 0) scale(${mScale.toFixed(3)}) rotate(${mainRotDeg.toFixed(2)}deg)`;
   } else {
-    $('blobFrame').style.transform = `translate3d(${mainFloatX.toFixed(1)}px, ${mainFloatY.toFixed(1)}px, 0) scale(${wheelZoomScale.toFixed(3)}) rotate(${mainRotDeg.toFixed(2)}deg)`;
+    $('blobFrame').style.transform = `translate3d(${blobX.toFixed(1)}px, ${blobY.toFixed(1)}px, 0) scale(${finalScale.toFixed(3)}) rotate(${blobRot.toFixed(2)}deg)`;
   }
 
   // Callout positions: desktop orbits outside mini-blobs with anti-overlap speed; mobile portrait stays cleanly at top & bottom arcs
@@ -1108,6 +1365,8 @@ function tickHero(now) {
   const calloutAlpha = calloutFade * wakeCalloutAlpha;
   $('calloutEye').style.opacity = (calloutAlpha * 0.92).toFixed(2);
   $('calloutPupil').style.opacity = (calloutAlpha * 0.92).toFixed(2);
+  $('calloutEye').style.pointerEvents = mapActive ? 'none' : '';
+  $('calloutPupil').style.pointerEvents = mapActive ? 'none' : '';
   $('btnConnect').style.opacity = wakeCalloutAlpha.toFixed(2);
   $('calloutEye').style.transform = `translate(-50%, -50%) translate3d(${eyePos.x.toFixed(1)}px, ${eyePos.y.toFixed(1)}px, 0)`;
   $('calloutPupil').style.transform = `translate(-50%, -50%) translate3d(${pupilPos.x.toFixed(1)}px, ${pupilPos.y.toFixed(1)}px, 0)`;
@@ -1471,12 +1730,31 @@ function initDevStudio() {
     if (ble.connected) await ble.resetConfig().catch((e) => log(e.message));
   };
 
-  for (const b of document.querySelectorAll('#pvAuto, #pvIdle, #pvVinyl')) {
+  for (const b of document.querySelectorAll('#pvAuto, #pvIdle, #pvVinyl, #pvMap')) {
     b.onclick = () => {
       previewMode = b.dataset.preview;
-      for (const x of document.querySelectorAll('#pvAuto, #pvIdle, #pvVinyl')) x.classList.toggle('active', x === b);
+      for (const x of document.querySelectorAll('#pvAuto, #pvIdle, #pvVinyl, #pvMap')) x.classList.toggle('active', x === b);
     };
   }
+
+  $('btnMapGeo').onclick = () => {
+    mapLat = null;
+    mapLon = null;
+    refreshMapLocationAndRoads({ requestGeo: true, syncBle: ble.connected && mapActive });
+  };
+
+  $('btnMapFetch').onclick = () => {
+    const la = parseFloat($('txtMapLat').value);
+    const lo = parseFloat($('txtMapLon').value);
+    if (Number.isFinite(la) && Number.isFinite(lo)) {
+      mapLat = la;
+      mapLon = lo;
+    }
+    refreshMapLocationAndRoads({ requestGeo: false, syncBle: ble.connected && mapActive });
+  };
+
+  $('btnMapFlip').onclick = () => toggleMapMode();
+  rebuildMapPacket();
 
   for (const b of document.querySelectorAll('#sourceTabs .chip')) {
     b.onclick = () => {
@@ -1617,10 +1895,13 @@ function startDevSimulator() {
     if (!$('devDrawer').classList.contains('hidden')) {
       const ctx = $('previewCanvas').getContext('2d');
       const wantVinyl = previewMode === 'vinyl' || (previewMode === 'auto' && playing);
+      const wantMap = previewMode === 'map' || (previewMode === 'auto' && !playing && mapActive);
       if (wantVinyl) {
         const spinDeg = cfg.spin * 2;
         simAngle = (simAngle + spinDeg * dt * (Math.PI / 180)) % (Math.PI * 2);
         drawVinylPreview(ctx, coverCanvas, ringCanvas, accentRgb, simAngle, textInkRgb);
+      } else if (wantMap) {
+        drawMapPreview240(ctx, mapPacket, now);
       } else {
         if (activeRare >= 0 && now >= rareUntil) {
           activeRare = -1;

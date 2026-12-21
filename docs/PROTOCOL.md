@@ -37,27 +37,33 @@ Device name: `Charm`. Advertises the service UUID below (Web Bluetooth filters o
 | 0x02 | expr, holdSec | POSE: show expression temporarily |
 | 0x03 | – | WAKE / poke |
 | 0x04 | rareIdx (0..19) | FX: trigger one of the 20 rare animations |
+| 0x05 | active(0/1), timeOfDay(0=day, 1=evening, 2=night) | MAP_MODE: switch to/from Vector Map |
 | 0x10 | – | COVER_BEGIN (reset receive counter) |
 | 0x11 | len u16, fletcher16 u16 | COVER_COMMIT |
 | 0x12 | – | RING_BEGIN |
 | 0x13 | len u16, fletcher16 u16 | RING_COMMIT |
+| 0x14 | – | MAP_BEGIN |
+| 0x15 | len u16, fletcher16 u16 | MAP_COMMIT |
 | 0x20 | – | RESET config to defaults |
 | 0x21 | – | REROLL weighted seed colorway + shape |
 | 0x30 | – | CLEAR_COVER (placeholder label, no art) |
 
 ## DATA packet (write without response)
-`[type, offset u16, payload…]` — type 1 = cover bytes, 2 = ring bytes. `offset` is a byte
+`[type, offset u16, payload…]` — type 1 = cover bytes, 2 = ring bytes, 3 = vector map bytes. `offset` is a byte
 offset, chunks are sequential. Chunk payload ≤ MTU-6 (web app uses 160, halves on error).
 
 - **Cover**: 120×120 RGB565, **big-endian** (high byte first), row-major, 28 800 B.
 - **Ring**: 1024×24, 1 bit/pixel, row-major, 128 B/row (3,072 B), MSB = leftmost column, 1 = ink,
   row 0 = outer (top of glyphs), column 0 = 12 o'clock, increasing clockwise. Seamless wrap.
+- **Vector Map**: ≤ 4,096 B compact polyline packet:
+  - 12-byte header: `[version=1, timeOfDay(0..2), flags(bit0=hasFix, bit1=sos), roadCount, headingLo, headingHi, scaleLo, scaleHi, pinR, pinG, pinB, 0]`
+  - Followed by `roadCount` polylines: `[roadClass(0=minor, 1=secondary, 2=major), pointCount(2..255), x0, y0, x1, y1, …]` (`x, y` in `0..240`).
 
 Fletcher-16: `s1=(s1+b)%255; s2=(s2+s1)%255; return s2<<8|s1`.
 
 ## STATUS notifications `[code, a, b, c]`
-`0x01` cover ok · `0x02` ring ok · `0x81` cover rejected · `0x82` ring rejected ·
-`0x10` mode (a: 0 idle, 1 vinyl).
+`0x01` cover ok · `0x02` ring ok · `0x03` map ok · `0x81` cover rejected · `0x82` ring rejected · `0x83` map rejected ·
+`0x10` mode (a: 0 idle, 1 vinyl, 2 map).
 
 ## Transfer sequence
 `COVER_BEGIN → DATA… → COVER_COMMIT → wait STATUS 0x01/0x81`, then same for ring, then

@@ -30,6 +30,7 @@ constexpr int RING_W      = 1024;                          // columns around 360
 constexpr int RING_H      = 24;                            // radial rows
 constexpr int RING_STRIDE = RING_W / 8;                    // bytes per row
 constexpr int RING_BYTES  = RING_STRIDE * RING_H;
+constexpr int MAP_MAX_BYTES = 4096;                        // compact vector road packet
 
 // ---- Persisted / BLE-visible configuration (16 bytes on the wire) -----
 struct CharmConfig {
@@ -57,16 +58,18 @@ inline CharmConfig defaultConfig() {
 
 // ---- Shared protocol constants ----------------------------------------
 enum : uint8_t {
-  OP_PLAYBACK = 0x01, OP_POSE = 0x02, OP_WAKE = 0x03, OP_FX = 0x04,
+  OP_PLAYBACK = 0x01, OP_POSE = 0x02, OP_WAKE = 0x03, OP_FX = 0x04, OP_MAP_MODE = 0x05,
   OP_COVER_BEGIN = 0x10, OP_COVER_COMMIT = 0x11,
   OP_RING_BEGIN = 0x12,  OP_RING_COMMIT = 0x13,
+  OP_MAP_BEGIN = 0x14,   OP_MAP_COMMIT = 0x15,
   OP_RESET = 0x20, OP_REROLL = 0x21, OP_CLEAR_COVER = 0x30,
 };
 enum : uint8_t {
-  ST_COVER_OK = 0x01, ST_RING_OK = 0x02, ST_COVER_BAD = 0x81, ST_RING_BAD = 0x82,
+  ST_COVER_OK = 0x01, ST_RING_OK = 0x02, ST_MAP_OK = 0x03,
+  ST_COVER_BAD = 0x81, ST_RING_BAD = 0x82, ST_MAP_BAD = 0x83,
   ST_MODE = 0x10,
 };
-enum : uint8_t { PKT_COVER = 1, PKT_RING = 2 };
+enum : uint8_t { PKT_COVER = 1, PKT_RING = 2, PKT_MAP = 3 };
 
 inline uint16_t fletcher16(const uint8_t* d, size_t n) {
   uint16_t s1 = 0, s2 = 0;

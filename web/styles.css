@@ -910,3 +910,34 @@ body.dev-mode .stage {
   max-height: 86px;
   overflow-y: auto;
 }
+
+.map-bench-status {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.stage-map-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0;
+  will-change: opacity;
+}
+
+.map-area-label {
+  position: fixed;
+  left: max(22px, env(safe-area-inset-left));
+  bottom: max(20px, env(safe-area-inset-bottom));
+  z-index: 15;
+  font-size: 0.88rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: rgba(243, 244, 248, 0.56);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.35s ease;
+}
