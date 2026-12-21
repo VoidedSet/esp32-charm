@@ -1,4 +1,4 @@
-// Colorful OpenStreetMap slippy-tile fetcher (water, parks, roads), compact BLE codec, and organic stage/240px renderers.
+// Real CartoDB Voyager No-Labels (@2x) dark-graded tiles, IP/OSM location helpers, and ESP32 BLE vector codec.
 import { MAP_MAX_BYTES } from './protocol.js';
 
 export const TIME_MODES = ['day', 'evening', 'night'];
@@ -16,7 +16,7 @@ export function getTimeOfDay(override = 'auto', date = new Date()) {
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
-// ---- Web Mercator Slippy Tile Math (z = 15, 256px/tile) ----
+// ---- Web Mercator Slippy Tile Math (z = 15, 256 world units/tile) ----
 const N_TILES = 1 << TILE_ZOOM;
 
 export function latLonToWorld(lat, lon) {
@@ -43,56 +43,82 @@ export function stagePxPerWorld(width, height, userZoom, zoomProgress) {
   return (Math.max(width, height) * 0.72 / TILE_SIZE) * userZoom * Math.pow(3.6, 1 - zoomProgress);
 }
 
-/** Deterministic procedural colorful tile for offline / demo panning. */
-export function generateDemoTile(tx, ty) {
-  const ox = tx * TILE_SIZE;
-  const oy = ty * TILE_SIZE;
-  const h = Math.abs(Math.sin(tx * 12.9898 + ty * 78.233) * 43758.5453) % 1;
-  const h2 = Math.abs(Math.sin(tx * 39.346 + ty * 11.135) * 24634.6345) % 1;
-  const p = (x, y) => [ox + x, oy + y];
-
-  const waterPolys = [];
-  const waterLines = [];
-  const parkPolys = [
-    [p(24 + h * 26, 28), p(84 + h * 20, 26), p(88 + h * 18, 76), p(26 + h * 22, 82)],
-    [p(168, 162 + h2 * 18), p(228, 158 + h2 * 14), p(232, 214), p(164, 218)],
-  ];
-
-  // Curving river / coastal inlet across deterministic tiles
-  if ((tx + ty) % 2 === 0) {
-    waterLines.push([p(0, 188 - h * 30), p(82, 164), p(168, 146 + h2 * 24), p(256, 128)]);
-  } else {
-    waterPolys.push([p(144, 18), p(234, 12), p(246, 94), p(182, 112), p(138, 72)]);
+/** Fallback IP geolocation when browser GPS is unavailable or denied. */
+export async function fetchIpLocation() {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 4000);
+  try {
+    const res = await fetch('https://get.geojs.io/v1/ip/geo.json', { signal: ctrl.signal });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const lat = parseFloat(data.latitude);
+    const lon = parseFloat(data.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+    return { lat, lon, city: data.city ? String(data.city).toLowerCase() : null };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
   }
-
-  const roads = [
-    { cls: 2, pts: [p(0, 112 + h * 18), p(94, 108), p(176, 118 - h2 * 14), p(256, 110)] },
-    { cls: 2, pts: [p(118 + h2 * 20, 0), p(126, 92), p(132, 174), p(122, 256)] },
-    { cls: 1, pts: [p(0, 56), p(124, 52), p(256, 62)] },
-    { cls: 1, pts: [p(0, 204), p(130, 198), p(256, 208)] },
-    { cls: 1, pts: [p(56, 0), p(52, 124), p(60, 256)] },
-    { cls: 1, pts: [p(202, 0), p(198, 126), p(206, 256)] },
-    { cls: 0, pts: [p(54, 86), p(126, 84), p(198, 90)] },
-    { cls: 0, pts: [p(58, 148), p(132, 144), p(202, 152)] },
-    { cls: 0, pts: [p(88, 52), p(92, 148), p(88, 202)] },
-    { cls: 0, pts: [p(164, 56), p(168, 148), p(164, 204)] },
-  ];
-
-  return { tx, ty, waterPolys, waterLines, parkPolys, roads };
 }
 
-/** Deterministic [0..240] fallback roads for Dev Studio / BLE packet when offline. */
+// ---- Real Seamless Raster Tiles (CartoDB Voyager No-Labels @2x, dark-graded) ----
+const rasterTileCache = new Map();
+const SUBDOMAINS = ['a', 'b', 'c', 'd'];
+
+function getRasterTile(tx, ty) {
+  const wrapX = ((tx % N_TILES) + N_TILES) % N_TILES;
+  if (ty < 0 || ty >= N_TILES) return null;
+  const key = `${wrapX},${ty}`;
+  if (rasterTileCache.has(key)) return rasterTileCache.get(key);
+
+  const entry = { tx, ty, img: new Image(), ready: false, error: false };
+  entry.img.crossOrigin = 'anonymous';
+  const sub = SUBDOMAINS[(wrapX + ty) & 3];
+  entry.img.onload = () => { entry.ready = true; };
+  entry.img.onerror = () => { entry.error = true; };
+  entry.img.src = `https://${sub}.basemaps.cartocdn.com/rastertiles/voyager_nolabels/${TILE_ZOOM}/${wrapX}/${ty}@2x.png`;
+  rasterTileCache.set(key, entry);
+  return entry;
+}
+
+/** Prefetch visible tiles + 1-tile hidden buffer around the charm (never infinite). */
+export function prefetchBoundedTiles(charmWx, charmWy, camWx, camWy, viewW, viewH, pxPerWorld, maxTileRadius = 2) {
+  const cxT = Math.floor(charmWx / TILE_SIZE);
+  const cyT = Math.floor(charmWy / TILE_SIZE);
+
+  const halfW = (viewW * 0.6) / Math.max(0.05, pxPerWorld);
+  const halfH = (viewH * 0.6) / Math.max(0.05, pxPerWorld);
+  const txMin = Math.max(cxT - maxTileRadius, Math.floor((camWx - halfW) / TILE_SIZE) - 1);
+  const txMax = Math.min(cxT + maxTileRadius, Math.floor((camWx + halfW) / TILE_SIZE) + 1);
+  const tyMin = Math.max(cyT - maxTileRadius, Math.floor((camWy - halfH) / TILE_SIZE) - 1);
+  const tyMax = Math.min(cyT + maxTileRadius, Math.floor((camWy + halfH) / TILE_SIZE) + 1);
+
+  const tiles = [];
+  for (let ty = tyMin; ty <= tyMax; ty++) {
+    for (let tx = txMin; tx <= txMax; tx++) {
+      const t = getRasterTile(tx, ty);
+      if (t) tiles.push({ ...t, drawTx: tx, drawTy: ty });
+    }
+  }
+  return tiles;
+}
+
+/** Fallback [0..240] roads for Dev Studio / ESP32 BLE when offline. */
 export function generateDemoRoads(seed = 1) {
-  const tile = generateDemoTile(seed % 5, (seed * 3) % 5);
-  const ox = tile.tx * TILE_SIZE;
-  const oy = tile.ty * TILE_SIZE;
-  return tile.roads.map((r) => ({
-    cls: r.cls,
-    pts: r.pts.map(([x, y]) => [
-      clamp(Math.round(((x - ox) / TILE_SIZE) * 240), 0, 240),
-      clamp(Math.round(((y - oy) / TILE_SIZE) * 240), 0, 240),
-    ]),
-  }));
+  const s = ((seed % 97) - 48) * 0.08;
+  const shift = (pts) => pts.map(([x, y]) => [clamp(Math.round(x), 0, 240), clamp(Math.round(y), 0, 240)]);
+  return [
+    { cls: 2, pts: shift([[4, 152 + s * 6], [62, 134], [122, 118], [182, 98], [236, 72]]) },
+    { cls: 2, pts: shift([[84, 6], [102, 64], [118, 120], [134, 176], [156, 236]]) },
+    { cls: 1, pts: shift([[12, 96], [68, 92], [126, 86], [184, 88], [232, 112]]) },
+    { cls: 1, pts: shift([[22, 204], [84, 178], [146, 156], [216, 144]]) },
+    { cls: 1, pts: shift([[48, 16], [58, 78], [68, 134], [60, 206]]) },
+    { cls: 1, pts: shift([[172, 14], [178, 76], [186, 146], [198, 224]]) },
+    { cls: 0, pts: shift([[58, 42], [114, 38], [174, 44]]) },
+    { cls: 0, pts: shift([[24, 120], [66, 116], [106, 110]]) },
+    { cls: 0, pts: shift([[136, 128], [182, 124], [222, 128]]) },
+  ];
 }
 
 function rdp(pts, eps) {
@@ -112,9 +138,7 @@ function rdp(pts, eps) {
         );
     if (d > maxD) { maxD = d; idx = i; }
   }
-  if (maxD > eps) {
-    return rdp(pts.slice(0, idx + 1), eps).slice(0, -1).concat(rdp(pts.slice(idx), eps));
-  }
+  if (maxD > eps) return rdp(pts.slice(0, idx + 1), eps).slice(0, -1).concat(rdp(pts.slice(idx), eps));
   return [pts[0], pts[pts.length - 1]];
 }
 
@@ -125,36 +149,24 @@ function classifyHighway(hw) {
   return 0;
 }
 
+const osmCache = new Map();
+const areaCache = new Map();
 const OVERPASS_ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
   'https://overpass.kumi.systems/api/interpreter',
 ];
 
-const tileCache = new Map();
-const tilePending = new Set();
-const tileFailedAt = new Map();
-const areaCache = new Map();
-let activeFetches = 0;
-let queueTimer = null;
-const fetchQueue = [];
+/** Fetch nearby OSM vector roads for ESP32 BLE & Dev Studio 240x240 preview. */
+export async function fetchOsmRoads(lat, lon, radiusM = 520) {
+  const key = `${lat.toFixed(3)},${lon.toFixed(3)},${radiusM}`;
+  if (osmCache.has(key)) return osmCache.get(key);
 
-async function fetchSingleTile(tx, ty, onTileLoaded) {
-  const key = `${tx},${ty}`;
-  const b = tileBbox(tx, ty);
-  const bbox = `${b.south.toFixed(5)},${b.west.toFixed(5)},${b.north.toFixed(5)},${b.east.toFixed(5)}`;
-  const query = `[out:json][timeout:7];(`
-    + `way["highway"](${bbox});`
-    + `way["natural"="water"](${bbox});`
-    + `way["waterway"~"river|canal|stream"](${bbox});`
-    + `way["leisure"~"park|garden|nature_reserve|pitch"](${bbox});`
-    + `way["landuse"~"forest|grass|meadow|park|recreation_ground"](${bbox});`
-    + `way["natural"="wood"](${bbox});`
-    + `);out body;>;out skel qt;`;
-
+  const query = `[out:json][timeout:6];way["highway"](around:${Math.round(radiusM)},${lat.toFixed(6)},${lon.toFixed(6)});out body;>;out skel qt;`;
   let json = null;
+
   for (const url of OVERPASS_ENDPOINTS) {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 8000);
+    const timer = setTimeout(() => ctrl.abort(), 7000);
     try {
       const res = await fetch(url, {
         method: 'POST',
@@ -171,8 +183,8 @@ async function fetchSingleTile(tx, ty, onTileLoaded) {
   }
 
   if (!json || !Array.isArray(json.elements)) {
-    tileFailedAt.set(key, performance.now());
-    return;
+    const demo = generateDemoRoads(Math.abs(Math.round((lat + lon) * 100)));
+    return { roads: demo, stageRoads: demo, source: 'demo' };
   }
 
   const nodes = new Map();
@@ -182,156 +194,45 @@ async function fetchSingleTile(tx, ty, onTileLoaded) {
     else if (el.type === 'way' && Array.isArray(el.nodes) && el.nodes.length >= 2) ways.push(el);
   }
 
-  const waterPolys = [];
-  const waterLines = [];
-  const parkPolys = [];
-  const roads = [];
+  const mPerDegLat = 111320;
+  const mPerDegLon = 111320 * Math.cos((lat * Math.PI) / 180);
+  const scalePx = 120 / radiusM;
+  const rawRoads = [];
 
   for (const w of ways) {
-    const t = w.tags || {};
+    const hw = w.tags?.highway;
+    if (hw === 'footway' || hw === 'cycleway' || hw === 'path' || hw === 'steps' || hw === 'service') continue;
     const pts = [];
     for (const nid of w.nodes) {
       const ll = nodes.get(nid);
       if (!ll) continue;
-      const wp = latLonToWorld(ll[0], ll[1]);
-      pts.push([wp.x, wp.y]);
+      const px = Math.round(120 + (ll[1] - lon) * mPerDegLon * scalePx);
+      const py = Math.round(120 - (ll[0] - lat) * mPerDegLat * scalePx);
+      if (px < -40 || px > 280 || py < -40 || py > 280) continue;
+      pts.push([clamp(px, 0, 240), clamp(py, 0, 240)]);
     }
     if (pts.length < 2) continue;
-
-    if (t.natural === 'water' || t.waterway === 'riverbank') {
-      const simp = rdp(pts, 1.2);
-      if (simp.length >= 3) waterPolys.push(simp);
-    } else if (t.waterway) {
-      const simp = rdp(pts, 1.2);
-      if (simp.length >= 2) waterLines.push(simp);
-    } else if (t.leisure || t.landuse || t.natural === 'wood') {
-      const simp = rdp(pts, 1.5);
-      if (simp.length >= 3) parkPolys.push(simp);
-    } else if (t.highway) {
-      const hw = t.highway;
-      if (hw === 'footway' || hw === 'cycleway' || hw === 'path' || hw === 'steps' || hw === 'service') continue;
-      const simp = rdp(pts, 1.0);
-      if (simp.length >= 2) roads.push({ cls: classifyHighway(hw), pts: simp });
-    }
+    const simp = rdp(pts, 1.8);
+    if (simp.length >= 2) rawRoads.push({ cls: classifyHighway(hw), pts: simp.slice(0, 64) });
   }
 
-  tileCache.set(key, { tx, ty, waterPolys, waterLines, parkPolys, roads });
-  if (onTileLoaded) onTileLoaded();
-}
-
-function drainTileQueue(onTileLoaded) {
-  while (activeFetches < 2 && fetchQueue.length > 0) {
-    const item = fetchQueue.shift();
-    const key = `${item.tx},${item.ty}`;
-    if (tileCache.has(key)) {
-      tilePending.delete(key);
-      continue;
-    }
-    activeFetches++;
-    fetchSingleTile(item.tx, item.ty, onTileLoaded).finally(() => {
-      activeFetches--;
-      tilePending.delete(key);
-      drainTileQueue(onTileLoaded);
-    });
-  }
-}
-
-/** Return visible tiles for the current camera and queue uncached tiles for Overpass fetch. */
-export function requestVisibleTiles(centerWx, centerWy, viewW, viewH, pxPerWorld, isLive, onTileLoaded) {
-  const halfW = (viewW * 0.55) / Math.max(0.05, pxPerWorld);
-  const halfH = (viewH * 0.55) / Math.max(0.05, pxPerWorld);
-  const txMin = Math.floor((centerWx - halfW) / TILE_SIZE);
-  const txMax = Math.floor((centerWx + halfW) / TILE_SIZE);
-  const tyMin = Math.floor((centerWy - halfH) / TILE_SIZE);
-  const tyMax = Math.floor((centerWy + halfH) / TILE_SIZE);
-
-  const visible = [];
-  const now = performance.now();
-  let queuedNew = false;
-
-  for (let ty = tyMin; ty <= tyMax; ty++) {
-    for (let tx = txMin; tx <= txMax; tx++) {
-      const key = `${tx},${ty}`;
-      if (!isLive) {
-        if (!tileCache.has(`demo:${key}`)) tileCache.set(`demo:${key}`, generateDemoTile(tx, ty));
-        visible.push(tileCache.get(`demo:${key}`));
-        continue;
-      }
-      if (tileCache.has(key)) {
-        visible.push(tileCache.get(key));
-      } else {
-        const failedAt = tileFailedAt.get(key) || 0;
-        if (!tilePending.has(key) && (now - failedAt) > 20000 && fetchQueue.length < 16) {
-          tilePending.add(key);
-          fetchQueue.push({ tx, ty });
-          queuedNew = true;
-        }
-      }
-    }
-  }
-
-  if (queuedNew && !queueTimer) {
-    queueTimer = setTimeout(() => {
-      queueTimer = null;
-      drainTileQueue(onTileLoaded);
-    }, 180);
-  }
-  return visible;
-}
-
-/** Fetch the initial tile around (lat, lon) immediately and return BLE-sized [0..240] roads. */
-export async function fetchOsmRoads(lat, lon, radiusM = 520) {
-  const wp = latLonToWorld(lat, lon);
-  const tx = Math.floor(wp.x / TILE_SIZE);
-  const ty = Math.floor(wp.y / TILE_SIZE);
-  const key = `${tx},${ty}`;
-  if (!tileCache.has(key)) {
-    await fetchSingleTile(tx, ty, null);
-  }
-  const tile = tileCache.get(key);
-  if (!tile) {
-    const demo = generateDemoRoads(Math.abs(Math.round((lat + lon) * 100)));
-    return { roads: demo, stageRoads: demo, source: 'demo' };
-  }
-  const bleRoads = extractBleRoadsFromTiles(lat, lon, [tile], radiusM);
-  return {
-    roads: bleRoads.length ? bleRoads : generateDemoRoads(1),
-    stageRoads: bleRoads,
-    source: 'live',
-  };
-}
-
-/** Project tile roads around (charmLat, charmLon) into [0..240] BLE packet coordinates. */
-export function extractBleRoadsFromTiles(charmLat, charmLon, tiles, radiusM = 520) {
-  const center = latLonToWorld(charmLat, charmLon);
-  const mPerPx = (156543.03 * Math.cos((charmLat * Math.PI) / 180)) / Math.pow(2, TILE_ZOOM);
-  const halfWorld = radiusM / Math.max(0.1, mPerPx);
-  const scale = 120 / halfWorld;
-
-  const projected = [];
-  for (const tile of tiles) {
-    for (const r of tile.roads || []) {
-      const pts = [];
-      for (const [wx, wy] of r.pts) {
-        const px = Math.round(120 + (wx - center.x) * scale);
-        const py = Math.round(120 + (wy - center.y) * scale);
-        if (px < -30 || px > 270 || py < -30 || py > 270) continue;
-        pts.push([clamp(px, 0, 240), clamp(py, 0, 240)]);
-      }
-      if (pts.length >= 2) projected.push({ cls: r.cls, pts: rdp(pts, 1.8).slice(0, 64) });
-    }
-  }
-
-  projected.sort((a, b) => b.cls - a.cls || b.pts.length - a.pts.length);
+  rawRoads.sort((a, b) => b.cls - a.cls || b.pts.length - a.pts.length);
   const fitted = [];
   let bytesUsed = 12;
-  for (const r of projected) {
+  for (const r of rawRoads) {
     const cost = 2 + r.pts.length * 2;
     if (bytesUsed + cost > MAP_MAX_BYTES || fitted.length >= 250) break;
     fitted.push(r);
     bytesUsed += cost;
   }
-  return fitted;
+
+  if (fitted.length === 0) {
+    const demo = generateDemoRoads(Math.abs(Math.round((lat + lon) * 100)));
+    return { roads: demo, stageRoads: demo, source: 'demo' };
+  }
+  const result = { roads: fitted, stageRoads: fitted, source: 'live' };
+  osmCache.set(key, result);
+  return result;
 }
 
 /** Reverse-geocode (lat, lon) via OpenStreetMap Nominatim to a lowercase neighborhood/area name. */
@@ -477,7 +378,7 @@ function getOrganicMask(width, height) {
   return maskCanvas;
 }
 
-/** Draw the colorful multi-tile organic stage map with water, parks, and layered avenues. */
+/** Draw the seamless dark-graded CartoDB Voyager stage map with organic feathered borders. */
 export function drawStageMap(ctx, width, height, state, pinRgb) {
   const tiles = state.tiles || [];
   const zoom = clamp(state.zoomProgress ?? 1, 0, 1);
@@ -489,102 +390,36 @@ export function drawStageMap(ctx, width, height, state, pinRgb) {
   const cy = height * 0.5 + (state.idleDriftY || 0);
   const camWx = state.camWx ?? 0;
   const camWy = state.camWy ?? 0;
-  const sx = (wx) => cx + (wx - camWx) * pxPerWorld;
-  const sy = (wy) => cy + (wy - camWy) * pxPerWorld;
+  const tilePx = TILE_SIZE * pxPerWorld;
 
   ctx.save();
   ctx.clearRect(0, 0, width, height);
-
-  // Rich deep slate land ground
   ctx.fillStyle = '#0d1119';
   ctx.fillRect(0, 0, width, height);
 
-  // Subtle charm-colored atmospheric warmth at center
-  const tint = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(width, height) * 0.45);
-  tint.addColorStop(0, `rgba(${pr}, ${pg}, ${pb}, 0.06)`);
-  tint.addColorStop(1, 'rgba(6, 7, 10, 0)');
-  ctx.fillStyle = tint;
-  ctx.fillRect(0, 0, width, height);
-
-  // 1. Parks & green spaces (velvety dark emerald)
-  ctx.fillStyle = '#113327';
-  ctx.strokeStyle = 'rgba(42, 114, 86, 0.45)';
-  ctx.lineWidth = Math.max(1, 0.9 * pxPerWorld);
+  // Dark-graded real CartoDB Voyager tiles (oceans/rivers = deep blue, parks = emerald, roads = amber/silver)
+  ctx.save();
+  ctx.filter = 'invert(1) hue-rotate(180deg) saturate(1.55) brightness(0.78) contrast(1.14)';
   for (const tile of tiles) {
-    for (const poly of tile.parkPolys || []) {
-      if (poly.length < 3) continue;
-      ctx.beginPath();
-      ctx.moveTo(sx(poly[0][0]), sy(poly[0][1]));
-      for (let i = 1; i < poly.length; i++) ctx.lineTo(sx(poly[i][0]), sy(poly[i][1]));
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
+    const x = cx + (tile.drawTx * TILE_SIZE - camWx) * pxPerWorld;
+    const y = cy + (tile.drawTy * TILE_SIZE - camWy) * pxPerWorld;
+    if (tile.ready && !tile.error) {
+      ctx.drawImage(tile.img, x - 0.5, y - 0.5, tilePx + 1, tilePx + 1);
+    } else {
+      ctx.fillStyle = '#0e131c';
+      ctx.fillRect(x, y, tilePx + 1, tilePx + 1);
     }
   }
+  ctx.restore();
 
-  // 2. Water bodies & rivers (rich ocean-teal + cerulean shoreline)
-  ctx.fillStyle = '#0e364f';
-  ctx.strokeStyle = '#26729c';
-  ctx.lineWidth = Math.max(1, 1.1 * pxPerWorld);
-  for (const tile of tiles) {
-    for (const poly of tile.waterPolys || []) {
-      if (poly.length < 3) continue;
-      ctx.beginPath();
-      ctx.moveTo(sx(poly[0][0]), sy(poly[0][1]));
-      for (let i = 1; i < poly.length; i++) ctx.lineTo(sx(poly[i][0]), sy(poly[i][1]));
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    }
-  }
-
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  ctx.strokeStyle = '#144c6e';
-  ctx.lineWidth = Math.max(3, 5.2 * pxPerWorld);
-  ctx.beginPath();
-  for (const tile of tiles) {
-    for (const line of tile.waterLines || []) {
-      if (line.length < 2) continue;
-      ctx.moveTo(sx(line[0][0]), sy(line[0][1]));
-      for (let i = 1; i < line.length; i++) ctx.lineTo(sx(line[i][0]), sy(line[i][1]));
-    }
-  }
-  ctx.stroke();
-
-  ctx.strokeStyle = '#2b7fa6';
-  ctx.lineWidth = Math.max(1.2, 1.8 * pxPerWorld);
-  ctx.stroke();
-
-  // 3. Roads (minor slate -> secondary periwinkle -> major golden-amber)
-  const strokeRoadPass = (cls, strokeStyle, lineWidth) => {
-    ctx.strokeStyle = strokeStyle;
-    ctx.lineWidth = lineWidth;
-    ctx.beginPath();
-    for (const tile of tiles) {
-      for (const road of tile.roads || []) {
-        if ((road.cls ?? 0) !== cls || road.pts.length < 2) continue;
-        ctx.moveTo(sx(road.pts[0][0]), sy(road.pts[0][1]));
-        for (let i = 1; i < road.pts.length; i++) ctx.lineTo(sx(road.pts[i][0]), sy(road.pts[i][1]));
-      }
-    }
-    ctx.stroke();
-  };
-
-  strokeRoadPass(0, 'rgba(84, 102, 134, 0.42)', Math.max(1, 0.95 * pxPerWorld));
-  strokeRoadPass(1, 'rgba(154, 178, 218, 0.66)', Math.max(1.5, 1.75 * pxPerWorld));
-  strokeRoadPass(2, 'rgba(6, 8, 14, 0.85)', Math.max(3.2, 3.8 * pxPerWorld));
-  strokeRoadPass(2, '#f4c274', Math.max(2, 2.3 * pxPerWorld));
-
-  // Cursor spotlight illuminating nearby streets in the charm's eye color
+  // Subtle cursor/touch radial spotlight in charm's eye color
   if (state.pointerActive && Number.isFinite(state.pointerX) && Number.isFinite(state.pointerY)) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(state.pointerX, state.pointerY, Math.min(width, height) * 0.24, 0, Math.PI * 2);
-    ctx.clip();
-    strokeRoadPass(1, `rgba(${pr}, ${pg}, ${pb}, 0.34)`, Math.max(1.5, 1.9 * pxPerWorld));
-    strokeRoadPass(2, `rgba(${pr}, ${pg}, ${pb}, 0.65)`, Math.max(2.2, 2.6 * pxPerWorld));
-    ctx.restore();
+    const spotR = Math.min(width, height) * 0.25;
+    const sg = ctx.createRadialGradient(state.pointerX, state.pointerY, 0, state.pointerX, state.pointerY, spotR);
+    sg.addColorStop(0, `rgba(${pr}, ${pg}, ${pb}, 0.14)`);
+    sg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = sg;
+    ctx.fillRect(0, 0, width, height);
   }
 
   // Dark outer vignette + uneven organic feathered mask
@@ -593,7 +428,7 @@ export function drawStageMap(ctx, width, height, state, pinRgb) {
     width * 0.5, height * 0.5, Math.max(width, height) * 0.58,
   );
   vig.addColorStop(0, 'rgba(6, 7, 10, 0)');
-  vig.addColorStop(1, 'rgba(6, 7, 10, 0.80)');
+  vig.addColorStop(1, 'rgba(6, 7, 10, 0.82)');
   ctx.fillStyle = vig;
   ctx.fillRect(0, 0, width, height);
 

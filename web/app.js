@@ -6,8 +6,8 @@ import {
   rgbaToRgb565BE, vinylPalette, formatRingLabel, renderRingBitmap, coverImageData, loadImage,
 } from './imaging.js';
 import {
-  getTimeOfDay, generateDemoRoads, fetchOsmRoads, fetchAreaName, encodeMapPacket,
-  latLonToWorld, worldToLatLon, stagePxPerWorld, requestVisibleTiles, drawStageMap, drawMapPreview240,
+  getTimeOfDay, generateDemoRoads, fetchIpLocation, fetchOsmRoads, fetchAreaName, encodeMapPacket,
+  latLonToWorld, worldToLatLon, stagePxPerWorld, prefetchBoundedTiles, TILE_SIZE, drawStageMap, drawMapPreview240,
 } from './map.js';
 import { nameColor, randomHarmoniousPair } from './color-names.js';
 import { CharmBle } from './ble.js';
@@ -479,8 +479,6 @@ async function refreshMapLocationAndRoads({ requestGeo = true, syncBle = false }
           (pos) => {
             mapLat = pos.coords.latitude;
             mapLon = pos.coords.longitude;
-            if ($('txtMapLat')) $('txtMapLat').value = mapLat.toFixed(5);
-            if ($('txtMapLon')) $('txtMapLon').value = mapLon.toFixed(5);
             resolve();
           },
           () => resolve(),
@@ -489,8 +487,20 @@ async function refreshMapLocationAndRoads({ requestGeo = true, syncBle = false }
       });
     }
 
+    if (requestGeo && (mapLat === null || mapLon === null)) {
+      const ipLoc = await fetchIpLocation();
+      if (ipLoc) {
+        mapLat = ipLoc.lat;
+        mapLon = ipLoc.lon;
+        if (ipLoc.city) mapAreaName = ipLoc.city;
+      }
+    }
+
     if (mapLat !== null && mapLon !== null) {
+      if ($('txtMapLat')) $('txtMapLat').value = mapLat.toFixed(5);
+      if ($('txtMapLon')) $('txtMapLon').value = mapLon.toFixed(5);
       charmWorld = latLonToWorld(mapLat, mapLon);
+      prefetchBoundedTiles(charmWorld.x, charmWorld.y, charmWorld.x, charmWorld.y, layout.stageW, layout.stageH, 1, 2);
       const [res, area] = await Promise.all([
         fetchOsmRoads(mapLat, mapLon, 520),
         fetchAreaName(mapLat, mapLon),
@@ -498,7 +508,7 @@ async function refreshMapLocationAndRoads({ requestGeo = true, syncBle = false }
       mapRoads = res.roads;
       mapStageRoads = res.stageRoads || res.roads;
       mapSource = res.source;
-      mapAreaName = area || 'nearby';
+      mapAreaName = area || mapAreaName || 'nearby';
       mapLastFetchAt = performance.now();
     } else {
       mapRoads = generateDemoRoads(1);
@@ -932,8 +942,9 @@ if (stageMapCanvas) {
     pointer.at = performance.now();
     if (!mapActive || !mapPan.dragging) return;
     const pxPerW = stagePxPerWorld(layout.stageW, layout.stageH, mapUserZoom, clamp(mapZoom, 0, 1));
-    mapPan.targetX = mapPan.baseX - (e.clientX - mapPan.startX) / Math.max(0.05, pxPerW);
-    mapPan.targetY = mapPan.baseY - (e.clientY - mapPan.startY) / Math.max(0.05, pxPerW);
+    const maxPan = TILE_SIZE * 1.15;
+    mapPan.targetX = clamp(mapPan.baseX - (e.clientX - mapPan.startX) / Math.max(0.05, pxPerW), -maxPan, maxPan);
+    mapPan.targetY = clamp(mapPan.baseY - (e.clientY - mapPan.startY) / Math.max(0.05, pxPerW), -maxPan, maxPan);
   });
 
   stageMapCanvas.addEventListener('wheel', (e) => {
@@ -1247,7 +1258,7 @@ function tickHero(now) {
       }
       stageMapCtx.setTransform(mdpr, 0, 0, mdpr, 0, 0);
       const rect = stageMapCanvas.getBoundingClientRect();
-      const tiles = requestVisibleTiles(camWx, camWy, sw, sh, pxPerW, mapSource === 'live', null);
+      const tiles = prefetchBoundedTiles(charmWorld.x, charmWorld.y, camWx, camWy, sw, sh, pxPerW, 2);
       drawStageMap(
         stageMapCtx, sw, sh,
         {
@@ -2078,4 +2089,5 @@ if (shouldShowHome) {
 document.fonts?.ready.then(() => {
   if (isDevMode && $('txtTitle')) updateRingFromInputs($('txtTitle').value, $('txtArtist').value);
 });
+refreshMapLocationAndRoads({ requestGeo: true, syncBle: false });
 requestAnimationFrame(tickHero);
