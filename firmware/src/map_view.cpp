@@ -1,12 +1,12 @@
 #include "map_view.h"
 
 namespace {
-// Sleek dark editorial road palette harmonized with Charm's dark aesthetic
-constexpr uint8_t BG_RGB[3] = {10, 12, 18};
+// Sleek colorful dark editorial road palette harmonized with Charm's aesthetic
+constexpr uint8_t BG_RGB[3] = {13, 17, 25};
 constexpr uint8_t ROAD_RGB[3][3] = {
-  {46, 54, 68},     // 0: minor alleys
-  {112, 126, 148},  // 1: secondary streets
-  {228, 234, 244},  // 2: major avenues
+  {62, 76, 102},    // 0: minor alleys
+  {142, 166, 204},  // 1: secondary streets
+  {244, 194, 116},  // 2: major golden-amber avenues
 };
 }  // namespace
 

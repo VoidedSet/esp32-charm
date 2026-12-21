@@ -6,7 +6,8 @@ import {
   rgbaToRgb565BE, vinylPalette, formatRingLabel, renderRingBitmap, coverImageData, loadImage,
 } from './imaging.js';
 import {
-  getTimeOfDay, generateDemoRoads, fetchOsmRoads, fetchAreaName, encodeMapPacket, drawStageMap, drawMapPreview240,
+  getTimeOfDay, generateDemoRoads, fetchOsmRoads, fetchAreaName, encodeMapPacket,
+  latLonToWorld, worldToLatLon, stagePxPerWorld, requestVisibleTiles, drawStageMap, drawMapPreview240,
 } from './map.js';
 import { nameColor, randomHarmoniousPair } from './color-names.js';
 import { CharmBle } from './ble.js';
@@ -98,6 +99,10 @@ let mapSource = 'demo';
 let mapLoading = false;
 let mapLastFetchAt = 0;
 let mapPacket = encodeMapPacket(mapRoads, { timeOfDay: getTimeOfDay('auto').id, hasFix: false, pinRgb: cfg.body });
+let charmWorld = latLonToWorld(37.7749, -122.4194);
+let mapUserZoom = 1.0;
+let mapUserZoomTarget = 1.0;
+let areaLookupTimer = null;
 const mapPan = { x: 0, y: 0, targetX: 0, targetY: 0, dragging: false, startX: 0, startY: 0, baseX: 0, baseY: 0 };
 let lastHeroTapAt = 0;
 let lastHeroTapX = 0;
@@ -485,6 +490,7 @@ async function refreshMapLocationAndRoads({ requestGeo = true, syncBle = false }
     }
 
     if (mapLat !== null && mapLon !== null) {
+      charmWorld = latLonToWorld(mapLat, mapLon);
       const [res, area] = await Promise.all([
         fetchOsmRoads(mapLat, mapLon, 520),
         fetchAreaName(mapLat, mapLon),
@@ -524,11 +530,17 @@ function toggleMapMode(forceState = null) {
     mapPan.dragging = false;
     mapPan.targetX = 0;
     mapPan.targetY = 0;
+    mapUserZoomTarget = 1.0;
   }
   const stageMap = $('stageMapCanvas');
   if (stageMap) {
     stageMap.style.pointerEvents = mapActive ? 'auto' : 'none';
     stageMap.style.cursor = mapActive ? 'grab' : '';
+  }
+  const areaEl = $('mapAreaLabel');
+  if (areaEl) {
+    areaEl.style.pointerEvents = mapActive ? 'auto' : 'none';
+    areaEl.style.cursor = mapActive ? 'pointer' : '';
   }
   const btnFlip = $('btnMapFlip');
   if (btnFlip) btnFlip.textContent = mapActive ? 'Zoom to Charm' : 'Toggle Map';
@@ -919,18 +931,43 @@ if (stageMapCanvas) {
     pointer.active = true;
     pointer.at = performance.now();
     if (!mapActive || !mapPan.dragging) return;
-    mapPan.targetX = clamp(mapPan.baseX + (e.clientX - mapPan.startX), -130, 130);
-    mapPan.targetY = clamp(mapPan.baseY + (e.clientY - mapPan.startY), -130, 130);
+    const pxPerW = stagePxPerWorld(layout.stageW, layout.stageH, mapUserZoom, clamp(mapZoom, 0, 1));
+    mapPan.targetX = mapPan.baseX - (e.clientX - mapPan.startX) / Math.max(0.05, pxPerW);
+    mapPan.targetY = mapPan.baseY - (e.clientY - mapPan.startY) / Math.max(0.05, pxPerW);
   });
+
+  stageMapCanvas.addEventListener('wheel', (e) => {
+    if (!mapActive) return;
+    e.preventDefault();
+    const factor = e.deltaY > 0 ? 0.9 : 1.11;
+    mapUserZoomTarget = clamp(mapUserZoomTarget * factor, 0.65, 2.2);
+  }, { passive: false });
 
   const endMapDrag = () => {
     if (!mapPan.dragging) return;
     mapPan.dragging = false;
     stageMapCanvas.style.cursor = mapActive ? 'grab' : '';
+    if (mapSource === 'live') {
+      clearTimeout(areaLookupTimer);
+      areaLookupTimer = setTimeout(async () => {
+        const ll = worldToLatLon(charmWorld.x + mapPan.targetX, charmWorld.y + mapPan.targetY);
+        const name = await fetchAreaName(ll.lat, ll.lon);
+        if (name && $('mapAreaLabel')) $('mapAreaLabel').textContent = name;
+      }, 750);
+    }
   };
   stageMapCanvas.addEventListener('pointerup', endMapDrag);
   stageMapCanvas.addEventListener('pointercancel', endMapDrag);
 }
+
+$('mapAreaLabel')?.addEventListener('click', (e) => {
+  if (!mapActive) return;
+  e.stopPropagation();
+  mapPan.targetX = 0;
+  mapPan.targetY = 0;
+  mapUserZoomTarget = 1.0;
+  if ($('mapAreaLabel')) $('mapAreaLabel').textContent = mapAreaName;
+});
 
 // Tapping outside the face/HUD dismisses the color wheel cleanly
 $('stage').addEventListener('pointerdown', (e) => {
@@ -1182,27 +1219,21 @@ function tickHero(now) {
   const mapZoomE = clamp(mapZoom, 0, 1);
   const mapFade = clamp(1 - mapZoomE * 1.9, 0, 1);
 
-  // Subtle idle drift + mouse/touch parallax & pan when in map mode
+  // Subtle idle drift + free world panning & scroll-zoom in map mode
   let idleDriftX = 0, idleDriftY = 0;
   if (!reduceMotion && mapZoom > 0.01) {
-    idleDriftX = Math.sin(tSec * 0.42) * 7.5;
-    idleDriftY = Math.cos(tSec * 0.34) * 5.5;
+    idleDriftX = Math.sin(tSec * 0.42) * 5.0;
+    idleDriftY = Math.cos(tSec * 0.34) * 3.5;
   }
-  if (!mapPan.dragging) {
-    if (mapActive && pointerLive) {
-      const px = clamp((pointer.x - layout.winW * 0.5) / Math.max(160, layout.winW * 0.5), -1, 1);
-      const py = clamp((pointer.y - layout.winH * 0.5) / Math.max(160, layout.winH * 0.5), -1, 1);
-      mapPan.targetX += (-px * 18 - mapPan.targetX) * (1 - Math.pow(1 - 0.04, dt * 60));
-      mapPan.targetY += (-py * 14 - mapPan.targetY) * (1 - Math.pow(1 - 0.04, dt * 60));
-    } else {
-      mapPan.targetX *= Math.pow(0.94, dt * 60);
-      mapPan.targetY *= Math.pow(0.94, dt * 60);
-    }
-  }
-  mapPan.x += (mapPan.targetX - mapPan.x) * (1 - Math.pow(1 - 0.16, dt * 60));
-  mapPan.y += (mapPan.targetY - mapPan.y) * (1 - Math.pow(1 - 0.16, dt * 60));
+  mapPan.x += (mapPan.targetX - mapPan.x) * (1 - Math.pow(1 - 0.22, dt * 60));
+  mapPan.y += (mapPan.targetY - mapPan.y) * (1 - Math.pow(1 - 0.22, dt * 60));
+  mapUserZoom += (mapUserZoomTarget - mapUserZoom) * (1 - Math.pow(1 - 0.16, dt * 60));
 
-  // Render full-stage organic map behind the charm when zoomed out
+  const camWx = charmWorld.x + mapPan.x;
+  const camWy = charmWorld.y + mapPan.y;
+  const pxPerW = stagePxPerWorld(layout.stageW, layout.stageH, mapUserZoom, mapZoomE);
+
+  // Render colorful multi-tile organic map behind the charm when zoomed out
   if (stageMapCanvas && stageMapCtx) {
     if (mapZoom > 0.005) {
       const sw = layout.stageW;
@@ -1216,20 +1247,22 @@ function tickHero(now) {
       }
       stageMapCtx.setTransform(mdpr, 0, 0, mdpr, 0, 0);
       const rect = stageMapCanvas.getBoundingClientRect();
+      const tiles = requestVisibleTiles(camWx, camWy, sw, sh, pxPerW, mapSource === 'live', null);
       drawStageMap(
         stageMapCtx, sw, sh,
         {
-          roads: mapStageRoads,
+          tiles,
+          camWx,
+          camWy,
+          userZoom: mapUserZoom,
           zoomProgress: mapZoomE,
-          panX: mapPan.x,
-          panY: mapPan.y,
           idleDriftX,
           idleDriftY,
           pointerActive: pointerLive,
           pointerX: pointer.x - rect.left,
           pointerY: pointer.y - rect.top,
         },
-        cfg.body, now,
+        cfg.body,
       );
       stageMapCanvas.style.opacity = clamp(mapZoom * 1.35, 0, 1).toFixed(3);
     } else if (stageMapCanvas.style.opacity !== '0') {
@@ -1309,14 +1342,18 @@ function tickHero(now) {
     drawSphereBlob(mg, miniRes, m.yaw, m.pitch, m.yaw, m.pitch, mb, 0, 0, 1, cfg.body, cfg.pupL, cfg.pupR, renderShape, null, null);
   }
 
-  // Main sphere transform (swap arc, or GTA 5 zoom-out to miniature map avatar)
-  const avatarScale = clamp(54 / mainSize, 0.14, 0.24);
+  // Main sphere transform (swap arc, or GTA 5 zoom-out to miniature map avatar locked to charmWorld)
+  const avatarScale = clamp((54 * (0.75 + 0.25 * mapUserZoom)) / mainSize, 0.12, 0.28);
   const baseScale = (1 + 0.25 * wheelZoomSmooth) * wakeScale;
   const finalScale = baseScale * Math.pow(avatarScale / baseScale, mapZoomE);
-  const blobX = mainFloatX * (1 - mapZoomE * 0.75) + (mapPan.x + idleDriftX) * mapZoomE;
-  const blobY = mainFloatY * (1 - mapZoomE * 0.75) + (mapPan.y + idleDriftY) * mapZoomE;
+  const charmDx = (charmWorld.x - camWx) * pxPerW;
+  const charmDy = (charmWorld.y - camWy) * pxPerW;
+  const blobX = mainFloatX * (1 - mapZoomE * 0.75) + (charmDx + idleDriftX) * mapZoomE;
+  const blobY = mainFloatY * (1 - mapZoomE * 0.75) + (charmDy + idleDriftY) * mapZoomE;
   const blobRot = mainRotDeg * (1 - mapZoomE * 0.75);
-  $('blobFrame').style.opacity = wakeMainAlpha.toFixed(2);
+  const offEdge = Math.max(Math.abs(charmDx) / (layout.stageW * 0.45), Math.abs(charmDy) / (layout.stageH * 0.45));
+  const charmVis = mapZoomE > 0.5 ? clamp(1.35 - offEdge, 0, 1) : 1;
+  $('blobFrame').style.opacity = (wakeMainAlpha * charmVis).toFixed(2);
   if (swapAnim) {
     const tMini = miniDefs[swapAnim.idx];
     const dx = tMini.x - mainFloatX;

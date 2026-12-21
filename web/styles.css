@@ -933,11 +933,17 @@ body.dev-mode .stage {
   left: max(22px, env(safe-area-inset-left));
   bottom: max(20px, env(safe-area-inset-bottom));
   z-index: 15;
+  padding: 4px 8px;
+  border-radius: 999px;
   font-size: 0.88rem;
   font-weight: 500;
   letter-spacing: 0.04em;
-  color: rgba(243, 244, 248, 0.56);
+  color: rgba(243, 244, 248, 0.62);
   pointer-events: none;
   opacity: 0;
-  transition: opacity 0.35s ease;
+  transition: opacity 0.35s ease, color 0.2s ease;
+}
+
+.map-area-label:hover {
+  color: #ffffff;
 }
