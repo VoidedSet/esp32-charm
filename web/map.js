@@ -40,7 +40,7 @@ export function tileBbox(tx, ty) {
 }
 
 export function stagePxPerWorld(width, height, userZoom, zoomProgress) {
-  return (Math.max(width, height) * 0.72 / TILE_SIZE) * userZoom * Math.pow(3.6, 1 - zoomProgress);
+  return (Math.max(width, height) * 0.56 / TILE_SIZE) * userZoom * Math.pow(3.6, 1 - zoomProgress);
 }
 
 /** Fallback IP geolocation when browser GPS is unavailable or denied. */
@@ -66,6 +66,37 @@ export async function fetchIpLocation() {
 const rasterTileCache = new Map();
 const SUBDOMAINS = ['a', 'b', 'c', 'd'];
 
+let cartoApiKey = '';
+let envLoaded = false;
+
+try {
+  const urlKey = new URLSearchParams(window.location.search).get('cartoKey');
+  const storedKey = localStorage.getItem('charm.cartoKey');
+  if (urlKey) {
+    cartoApiKey = urlKey.trim();
+    localStorage.setItem('charm.cartoKey', cartoApiKey);
+  } else if (storedKey) {
+    cartoApiKey = storedKey.trim();
+  }
+} catch {}
+
+const envReady = (async () => {
+  try {
+    const res = await fetch('./env.json', { cache: 'no-store' });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.cartoApiKey) {
+        cartoApiKey = String(data.cartoApiKey).trim();
+        rasterTileCache.clear();
+      }
+    }
+  } catch {
+    // Ignore when hosted statically without /env.json
+  } finally {
+    envLoaded = true;
+  }
+})();
+
 function getRasterTile(tx, ty) {
   const wrapX = ((tx % N_TILES) + N_TILES) % N_TILES;
   if (ty < 0 || ty >= N_TILES) return null;
@@ -77,13 +108,18 @@ function getRasterTile(tx, ty) {
   const sub = SUBDOMAINS[(wrapX + ty) & 3];
   entry.img.onload = () => { entry.ready = true; };
   entry.img.onerror = () => { entry.error = true; };
-  entry.img.src = `https://${sub}.basemaps.cartocdn.com/rastertiles/voyager_nolabels/${TILE_ZOOM}/${wrapX}/${ty}@2x.png`;
+  const qs = cartoApiKey ? `?key=${encodeURIComponent(cartoApiKey)}` : '';
+  entry.img.src = `https://${sub}.basemaps.cartocdn.com/rastertiles/voyager_nolabels/${TILE_ZOOM}/${wrapX}/${ty}@2x.png${qs}`;
   rasterTileCache.set(key, entry);
   return entry;
 }
 
 /** Prefetch visible tiles + 1-tile hidden buffer around the charm (never infinite). */
 export function prefetchBoundedTiles(charmWx, charmWy, camWx, camWy, viewW, viewH, pxPerWorld, maxTileRadius = 2) {
+  if (!envLoaded) {
+    void envReady;
+    return [];
+  }
   const cxT = Math.floor(charmWx / TILE_SIZE);
   const cyT = Math.floor(charmWy / TILE_SIZE);
 
@@ -343,8 +379,10 @@ function getOrganicMask(width, height) {
   const mctx = maskCanvas.getContext('2d');
   const cx = width * 0.5;
   const cy = height * 0.5;
-  const rx = width * 0.44;
-  const ry = height * 0.43;
+  const blurPx = Math.max(16, Math.round(Math.min(width, height) * 0.036));
+  const margin = blurPx * 1.45;
+  const rx = Math.max(40, (width * 0.5 - margin) / 1.15);
+  const ry = Math.max(40, (height * 0.5 - margin) / 1.15);
 
   const traceOrganic = (scale) => {
     mctx.beginPath();
@@ -352,10 +390,10 @@ function getOrganicMask(width, height) {
     for (let i = 0; i <= steps; i++) {
       const a = (i / steps) * Math.PI * 2;
       const wobble = 1
-        + 0.11 * Math.sin(2 * a + 0.7)
-        + 0.08 * Math.cos(3 * a - 0.5)
-        + 0.05 * Math.sin(5 * a + 1.4)
-        + 0.03 * Math.cos(7 * a - 0.9);
+        + 0.08 * Math.sin(2 * a + 0.7)
+        + 0.06 * Math.cos(3 * a - 0.5)
+        + 0.04 * Math.sin(5 * a + 1.4)
+        + 0.025 * Math.cos(7 * a - 0.9);
       const px = cx + Math.cos(a) * rx * wobble * scale;
       const py = cy + Math.sin(a) * ry * wobble * scale;
       if (i === 0) mctx.moveTo(px, py);
@@ -364,15 +402,14 @@ function getOrganicMask(width, height) {
     mctx.closePath();
   };
 
-  const blurPx = Math.max(18, Math.round(Math.min(width, height) * 0.055));
   mctx.save();
   mctx.filter = `blur(${blurPx}px)`;
-  mctx.fillStyle = 'rgba(255, 255, 255, 0.98)';
-  traceOrganic(0.93);
+  mctx.fillStyle = 'rgba(255, 255, 255, 0.99)';
+  traceOrganic(1.0);
   mctx.fill();
-  mctx.filter = `blur(${Math.round(blurPx * 0.55)}px)`;
-  mctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-  traceOrganic(0.78);
+  mctx.filter = `blur(${Math.round(blurPx * 0.5)}px)`;
+  mctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+  traceOrganic(0.92);
   mctx.fill();
   mctx.restore();
   return maskCanvas;
@@ -397,9 +434,9 @@ export function drawStageMap(ctx, width, height, state, pinRgb) {
   ctx.fillStyle = '#0d1119';
   ctx.fillRect(0, 0, width, height);
 
-  // Dark-graded real CartoDB Voyager tiles (oceans/rivers = deep blue, parks = emerald, roads = amber/silver)
+  // Bright, colorful CartoDB Voyager tiles, slightly dimmed to sit cleanly on the dark stage
   ctx.save();
-  ctx.filter = 'invert(1) hue-rotate(180deg) saturate(1.55) brightness(0.78) contrast(1.14)';
+  ctx.filter = 'saturate(1.5) brightness(0.90) contrast(1.0)';
   for (const tile of tiles) {
     const x = cx + (tile.drawTx * TILE_SIZE - camWx) * pxPerWorld;
     const y = cy + (tile.drawTy * TILE_SIZE - camWy) * pxPerWorld;
@@ -422,13 +459,13 @@ export function drawStageMap(ctx, width, height, state, pinRgb) {
     ctx.fillRect(0, 0, width, height);
   }
 
-  // Dark outer vignette + uneven organic feathered mask
+  // Subtle outer vignette + uneven organic feathered mask
   const vig = ctx.createRadialGradient(
-    width * 0.5, height * 0.5, Math.min(width, height) * 0.20,
-    width * 0.5, height * 0.5, Math.max(width, height) * 0.58,
+    width * 0.5, height * 0.5, Math.min(width, height) * 0.44,
+    width * 0.5, height * 0.5, Math.max(width, height) * 0.68,
   );
   vig.addColorStop(0, 'rgba(6, 7, 10, 0)');
-  vig.addColorStop(1, 'rgba(6, 7, 10, 0.82)');
+  vig.addColorStop(1, 'rgba(6, 7, 10, 0.22)');
   ctx.fillStyle = vig;
   ctx.fillRect(0, 0, width, height);
 

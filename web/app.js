@@ -107,6 +107,7 @@ const mapPan = { x: 0, y: 0, targetX: 0, targetY: 0, dragging: false, startX: 0,
 let lastHeroTapAt = 0;
 let lastHeroTapX = 0;
 let lastHeroTapY = 0;
+let pokeDelayTimer = null;
 let lastMapTapAt = 0;
 let lastMapTapX = 0;
 let lastMapTapY = 0;
@@ -898,6 +899,8 @@ heroCanvas.addEventListener('pointerdown', (e) => {
 
   const now = performance.now();
   if (!swapAnim && (now - lastHeroTapAt) < 320 && Math.hypot(e.clientX - lastHeroTapX, e.clientY - lastHeroTapY) < 28) {
+    clearTimeout(pokeDelayTimer);
+    pokeDelayTimer = null;
     lastHeroTapAt = 0;
     heroState.pokeAt = -1e4;
     toggleMapMode();
@@ -907,8 +910,12 @@ heroCanvas.addEventListener('pointerdown', (e) => {
   lastHeroTapX = e.clientX;
   lastHeroTapY = e.clientY;
 
-  heroState.pokeAt = now;
-  if (ble.connected) ble.wake().catch((err) => log(err.message));
+  clearTimeout(pokeDelayTimer);
+  pokeDelayTimer = setTimeout(() => {
+    pokeDelayTimer = null;
+    heroState.pokeAt = performance.now();
+    if (ble.connected) ble.wake().catch((err) => log(err.message));
+  }, 230);
 });
 
 const stageMapCanvas = $('stageMapCanvas');
