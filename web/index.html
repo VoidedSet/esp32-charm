@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap">
-  <link rel="stylesheet" href="./styles.css?v=20">
+  <link rel="stylesheet" href="./styles.css?v=24">
 </head>
 <body>
   <div class="ambient" aria-hidden="true"></div>
@@ -55,6 +55,20 @@
         <button type="submit" class="text-action" id="introSaveBtn">enter</button>
       </form>
     </div>
+  </div>
+
+  <!-- Pairing Code Prompt Overlay -->
+  <div class="pair-overlay hidden" id="pairOverlay" role="dialog" aria-modal="true" aria-label="Pair Charm">
+    <form class="pair-card" id="pairForm" autocomplete="off">
+      <p class="pair-title">enter pairing code</p>
+      <p class="pair-sub">check the 6-digit code on your charm screen</p>
+      <input type="text" class="pair-input" id="pairCodeInput" maxlength="7" inputmode="numeric" placeholder="000 000" spellcheck="false" autocomplete="off">
+      <p class="pair-err hidden" id="pairError"></p>
+      <div class="pair-actions">
+        <button type="button" class="btn-dev" id="pairCancelBtn">cancel</button>
+        <button type="submit" class="btn-dev primary" id="pairSubmitBtn">pair</button>
+      </div>
+    </form>
   </div>
 
   <!-- Minimal Top-Right Single Name Control -->
@@ -164,11 +178,20 @@
           <button type="button" class="btn-dev" id="btnWake">Poke / Wake</button>
           <button type="button" class="btn-dev" id="btnReroll">Hardware Reroll</button>
           <button type="button" class="btn-dev" id="btnReset">Reset Defaults</button>
+          <button type="button" class="btn-dev" id="btnPairReset">Reset Pairing</button>
         </div>
         <div class="dev-sliders">
           <div>
             <span class="dev-lbl">Energy</span>
             <div class="chip-row" id="energySeg"></div>
+          </div>
+          <div>
+            <span class="dev-lbl">Display Rotation</span>
+            <div class="chip-row" id="rotSeg"></div>
+            <div class="copy-row" style="margin-top:6px;">
+              <input type="number" id="numRotDeg" min="0" max="359" value="180" aria-label="Custom rotation angle in degrees">
+              <button type="button" class="btn-dev" id="btnRotSet">Set °</button>
+            </div>
           </div>
           <label class="dev-range">
             <span class="dev-lbl">Vinyl Spin <strong id="spinVal">44°/s</strong></span>
@@ -229,6 +252,7 @@
             <button type="button" class="btn-dev primary" id="btnSpotifyAuth">Connect Spotify</button>
             <button type="button" class="btn-dev hidden" id="btnSpotifyLogout">Disconnect</button>
           </div>
+          <p class="map-bench-status hidden" id="spotifyHint"></p>
           <p class="spotify-status" id="spotifyStatus"></p>
         </div>
       </section>
@@ -251,6 +275,82 @@
         </div>
       </section>
 
+      <section class="dev-card">
+        <div class="dev-card-head">
+          <h3>USB Serial Monitor (115200)</h3>
+          <div class="chip-row">
+            <button type="button" class="btn-dev primary" id="btnSerialConnect">Connect</button>
+            <button type="button" class="btn-dev hidden" id="btnSerialDisconnect">Disconnect</button>
+            <button type="button" class="btn-dev" id="btnSerialClear">Clear</button>
+          </div>
+        </div>
+        <div class="dev-stack">
+          <div class="chip-row">
+            <button type="button" class="chip" data-serial-cmd="h">Help (h)</button>
+            <button type="button" class="chip" data-serial-cmd="p">Pair (p)</button>
+            <button type="button" class="chip" data-serial-cmd="w">Wakeup (w)</button>
+            <button type="button" class="chip" data-serial-cmd="b">Beacon (b)</button>
+            <button type="button" class="chip" data-serial-cmd="o">Rotate (o)</button>
+            <button type="button" class="chip" data-serial-cmd="r">Reset (r)</button>
+          </div>
+          <pre class="serial-log" id="serialBox">Click Connect and choose your ESP32 USB Serial port (COM5).</pre>
+          <form class="serial-send-row" id="serialSendForm" autocomplete="off">
+            <input type="text" id="serialCmdInput" placeholder="Send command (e.g. h, p, w, r, b)">
+            <button type="submit" class="btn-dev">Send</button>
+          </form>
+        </div>
+      </section>
+
+      <section class="dev-card">
+        <div class="dev-card-head">
+          <h3>BLE Crowdsourcing Beacon</h3>
+        </div>
+        <div class="dev-stack">
+          <div class="chip-row">
+            <label class="switch-row"><input type="checkbox" id="chkBeaconLost"><span>Lost Flag</span></label>
+            <label class="switch-row"><input type="checkbox" id="chkBeaconSos"><span>SOS Flag</span></label>
+          </div>
+          <div class="chip-row">
+            <button type="button" class="btn-dev primary" id="btnScanCharms">Scan Nearby Charms</button>
+            <button type="button" class="btn-dev" id="btnShowSightingMap">Show on Map</button>
+          </div>
+          <div class="copy-row">
+            <input type="text" id="txtTrackCharmId" placeholder="Track Charm ID (e.g. ac:27:6e:81:e7:44)">
+            <button type="button" class="btn-dev" id="btnTrackCharm">Track</button>
+          </div>
+          <p class="map-bench-status" id="beaconStatus">Idle · ready to scan without pairing</p>
+          <div class="log-box beacon-log" id="beaconLog"></div>
+        </div>
+      </section>
+
+      <section class="dev-card">
+        <div class="dev-card-head">
+          <h3>Cloud Profile &amp; Adaptive Pet (Supabase)</h3>
+          <div class="chip-row">
+            <button type="button" class="btn-dev" id="btnSbSync">Sync Now</button>
+            <button type="button" class="btn-dev hidden" id="btnSbSignOut">Sign Out</button>
+          </div>
+        </div>
+        <div class="dev-stack">
+          <div class="row2">
+            <label class="dev-field"><span>Supabase URL</span><input type="text" id="txtSbUrl" placeholder="https://xyz.supabase.co"></label>
+            <label class="dev-field"><span>Anon Key</span><input type="password" id="txtSbKey" placeholder="eyJ..."></label>
+          </div>
+          <div class="row2" id="sbAuthRow">
+            <label class="dev-field"><span>Email</span><input type="email" id="txtSbEmail" placeholder="you@example.com"></label>
+            <label class="dev-field"><span>Password</span><input type="password" id="txtSbPass" placeholder="Min 6 chars"></label>
+          </div>
+          <div class="chip-row">
+            <button type="button" class="btn-dev" id="btnSbSaveCfg">Save Keys</button>
+            <button type="button" class="btn-dev primary" id="btnSbSignIn">Sign In</button>
+            <button type="button" class="btn-dev" id="btnSbSignUp">Sign Up</button>
+          </div>
+          <p class="map-bench-status" id="sbStatus">Not signed in · local mode active</p>
+          <div class="trait-grid" id="sbTraits"></div>
+          <div class="log-box places-list" id="sbPlaces"></div>
+        </div>
+      </section>
+
       <section class="dev-card dev-wide">
         <div class="dev-card-head">
           <h3>Expressions (50) &amp; Rare FX (20)</h3>
@@ -266,6 +366,6 @@
     </div>
   </aside>
 
-  <script type="module" src="./app.js?v=20"></script>
+  <script type="module" src="./app.js?v=24"></script>
 </body>
 </html>

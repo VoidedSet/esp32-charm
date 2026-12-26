@@ -337,6 +337,28 @@ void EyeEngine::triggerRare(uint8_t rareIdx) {
   setupRareTarget(curState_);
 }
 
+void EyeEngine::startIntroWakeup() {
+  lastInteract_ = now_;
+  dozeLevel_ = 0;
+  poseId_ = EXPR_AUTO;
+  chainId_ = EXPR_AUTO;
+  setState(S_INTRO_WAKEUP);
+  setTarget(16); // start from closed eyes
+  eye_.blinkT = 1.0f;
+  eye_.blinkB = 0.45f;
+}
+
+void EyeEngine::startWaitingForSetup() {
+  lastInteract_ = now_;
+  dozeLevel_ = 1.0f;
+  poseId_ = EXPR_AUTO;
+  chainId_ = EXPR_AUTO;
+  setState(S_SLEEP);
+  setTarget(16);
+  eye_.blinkT = 1.0f;
+  eye_.blinkB = 0.45f;
+}
+
 void EyeEngine::poke() {
   lastInteract_ = now_;
   dozeLevel_ = 0;
@@ -397,6 +419,8 @@ void EyeEngine::setupRareTarget(StarState s) {
 
 void EyeEngine::update(uint32_t now, float dt) {
   now_ = now;
+  floatT_ += dt;
+  if (floatT_ > 628.3185f) floatT_ -= 628.3185f;
   const uint32_t age = now - stateMs_;
   const uint32_t idle = now - lastInteract_;
   const float tempo = TEMPO[cfg_.energy];
@@ -416,11 +440,11 @@ void EyeEngine::update(uint32_t now, float dt) {
     }
   }
 
-  // Locked expression mode overrides auto state machine (unless playing a rare FX)
-  if (!autoMode && poseId_ == EXPR_AUTO && curState_ < S_RARE_RAINBOW) {
+  // Locked expression mode overrides auto state machine (unless playing intro or rare FX)
+  if (!autoMode && poseId_ == EXPR_AUTO && curState_ != S_INTRO_WAKEUP && curState_ < S_RARE_RAINBOW) {
     if (curState_ != S_IDLE) setState(S_IDLE);
     setTarget(cfg_.expr < EXPR_COUNT ? cfg_.expr : 0);
-  } else if (curState_ < S_RARE_RAINBOW) {
+  } else if (curState_ < S_INTRO_WAKEUP) {
     // Sleep / doze transitions
     switch (curState_) {
       case S_DOZE:
@@ -477,9 +501,9 @@ void EyeEngine::update(uint32_t now, float dt) {
     }
   }
 
-  // Natural blink (awake & not playing closed/sleep)
+  // Natural blink (awake & not playing closed/sleep/intro)
   if (curState_ != S_SLEEP && curState_ != S_DREAMING && curState_ != S_DOZE &&
-      curState_ != S_MICROSLEEP && now - lastBlink_ > nextBlink_) {
+      curState_ != S_MICROSLEEP && curState_ != S_INTRO_WAKEUP && now - lastBlink_ > nextBlink_) {
     blinkPhase_ = 1;
     blinkPhaseMs_ = now;
     lastBlink_ = now;
@@ -536,6 +560,36 @@ void EyeEngine::update(uint32_t now, float dt) {
     eyeT_.gy = cosf(rarePhase_ * 2.3f) * 8.0f;
     eyeT_.fx = 11;
     eyeT_.fxP = rarePhase_;
+  } else if (curState_ == S_INTRO_WAKEUP) {
+    float t = age / 1000.0f;
+    if (t < 1.0f) {
+      setTarget(16);
+      eyeT_.blinkT = 1.0f - 0.55f * easeInOut(t);
+      eyeT_.blinkB = eyeT_.blinkT * 0.45f;
+      eyeT_.gy = 2.0f;
+      eyeT_.pupR = 0.90f;
+    } else if (t < 1.8f) {
+      setTarget(45);
+      eyeT_.pupR = 1.25f;
+      eyeT_.irX = 1.06f;
+      eyeT_.irY = 1.06f;
+    } else if (t < 2.8f) {
+      setTarget(2);
+      eyeT_.gx = sinf((t - 1.8f) * PI_F * 2.0f) * -16.0f;
+      eyeT_.gy = -3.0f;
+      eyeT_.blinkT = 0.05f;
+      eyeT_.blinkB = 0.02f;
+      eyeT_.pupR = 1.15f;
+    } else if (t < 4.5f) {
+      setTarget(46);
+      eyeT_.smile = 0.9f;
+      eyeT_.fx = 10;
+      eyeT_.fxP = t * 2.0f;
+    } else {
+      lastInteract_ = now_;
+      setState(S_IDLE);
+      setTarget(autoMode ? 10 : (cfg_.expr < EXPR_COUNT ? cfg_.expr : 0));
+    }
   } else if (curState_ >= S_RARE_RAINBOW) {
     rarePhase_ += dt * 1.5f;
     setupRareTarget(curState_);
@@ -578,17 +632,28 @@ void EyeEngine::render() {
   fb_->clear();
   if (eye_.fx == 5) { drawFXMatrix(); return; }
   if (eye_.fx == 19) { drawFXStarfield(); return; }
-  drawEye(EYE_L_X, EYE_Y, true);
-  drawEye(EYE_R_X, EYE_Y, false);
+  float floatScale = sleeping() ? 0.25f : (dozing() ? 0.55f : 1.0f);
+  float fx = sinf(floatT_ * 0.92f) * 5.0f * floatScale;
+  float fy = sinf(floatT_ * 1.38f) * 6.0f * floatScale;
+  float rot = sinf(floatT_ * 0.74f) * (3.2f * PI_F / 180.0f) * floatScale;
+  float breath = 1.0f + 0.018f * sinf(floatT_ * 1.65f) * floatScale;
+  float c = cosf(rot), s = sinf(rot);
+  float dx = (float)(EYE_L_X - CX);
+  float lx = CX + fx + dx * c;
+  float ly = EYE_Y + fy + dx * s;
+  float rx = CX + fx - dx * c;
+  float ry = EYE_Y + fy - dx * s;
+  drawEye(lx, ly, true, rot, breath);
+  drawEye(rx, ry, false, rot, breath);
 }
 
-void EyeEngine::drawEye(int cx, int cy, bool isLeft) {
+void EyeEngine::drawEye(float cx, float cy, bool isLeft, float headRot, float breathScale) {
   const float side = isLeft ? 1.0f : -1.0f;
   const float gx = clampf(eye_.gx, -26.0f, 26.0f);
   const float gy = clampf(eye_.gy, -18.0f, 18.0f);
 
-  float rx = IRIS_RX * clampf(eye_.irX, 0.5f, 1.02f);
-  float ry = IRIS_RY * clampf(eye_.irY, 0.5f, 1.2f);
+  float rx = IRIS_RX * clampf(eye_.irX, 0.5f, 1.02f) * breathScale;
+  float ry = IRIS_RY * clampf(eye_.irY, 0.5f, 1.2f) * breathScale;
   if (eye_.fx == 17) {
     float a = fmaxf(0.0f, sinf(eye_.fxP * 3.0f));
     float b = fmaxf(0.0f, sinf(eye_.fxP * 3.0f - 0.7f));
@@ -598,7 +663,7 @@ void EyeEngine::drawEye(int cx, int cy, bool isLeft) {
   }
   const float ex = cx + gx * 0.35f;
   const float ey = cy + gy * 0.35f;
-  const float bodyAng = -side * EYE_TILT;
+  const float bodyAng = -side * EYE_TILT + headRot;
 
   const float open  = 1.0f - 0.94f * clampf(eye_.blinkT, 0.0f, 1.0f);
   const float pivot = ey + ry * 0.45f;
@@ -611,7 +676,7 @@ void EyeEngine::drawEye(int cx, int cy, bool isLeft) {
   if (eye_.fx == 9) { pu = fminf(0.62f, pu + 0.30f); pv -= 0.10f; }
   const float ppx = ex + side * pu * rx + gx * 0.65f;
   const float ppy = ey + pv * ry + gy * 0.55f;
-  const float pupAng = side * pd.tilt;
+  const float pupAng = side * pd.tilt + headRot;
   const bool drawPupil = !fxReplacesPupil(eye_.fx);
 
   uint16_t ovrC = fb_->raw565(eye_.colOvr);

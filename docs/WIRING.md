@@ -4,11 +4,11 @@
 |---|---|---|
 | 3V3 | – | 1 VCC |
 | GND | – | 2 GND |
-| D8 | 8 | 3 SCL (SPI2 SCK) |
-| D10 | 10 | 4 SDA (SPI2 MOSI) |
-| D3 | 5 | 5 DC |
-| D1 | 3 | 6 CS |
-| D2 | 4 | 7 RST |
+| D10 | 10 | 3 SCL (SPI2 SCK) |
+| D8 | 8 | 4 SDA (SPI2 MOSI) |
+| D1 | 3 | 5 DC |
+| D2 | 4 | 6 CS |
+| D3 | 5 | 7 RST |
 
 Leave D0/GPIO2 and D9/GPIO9 unconnected (strapping). MISO unused. No backlight pin:
 the backlight is always on, so brightness cannot be dimmed in software (expect ~40–60 mA

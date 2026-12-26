@@ -1,7 +1,8 @@
 import {
   UUID, OP, ST, PKT,
   fletcher16, encodeConfig, decodeConfig,
-  ctlPlayback, ctlPose, ctlFx, ctlMapMode, ctlSimple, ctlCommit, packets,
+  ctlPlayback, ctlPose, ctlFx, ctlMapMode, ctlSimple, ctlCommit,
+  ctlPairAuth, ctlPairCode, ctlBeaconFlags, ctlRotation, packets,
 } from './protocol.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -153,7 +154,7 @@ export class CharmBle {
       if (this.waiters[i].codes.includes(code)) {
         const [w] = this.waiters.splice(i, 1);
         clearTimeout(w.timer);
-        w.resolve(code);
+        w.resolve(w.full ? { code, a, b: bytes[2] || 0, c: bytes[3] || 0 } : code);
         break;
       }
     }
@@ -165,41 +166,83 @@ export class CharmBle {
     this.dispatchStatusBytes(new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength));
   }
 
-  waitForStatus(codes, timeoutMs = 4500) {
+  waitForStatus(codes, timeoutMs = 4500, full = false) {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         const idx = this.waiters.indexOf(entry);
         if (idx >= 0) this.waiters.splice(idx, 1);
         reject(new Error('Timed out waiting for device ACK'));
       }, timeoutMs);
-      const entry = { codes, resolve, reject, timer };
+      const entry = { codes, resolve, reject, timer, full };
       this.waiters.push(entry);
     });
+  }
+
+  waitForStatusFull(codes, timeoutMs = 6000) {
+    return this.waitForStatus(codes, timeoutMs, true);
   }
 
   async readInfo() {
     if (this.isNative) {
       const b = base64ToBytes(window.CharmNative.readInfoBase64());
-      if (b.length < 7) return { protoVer: 1, fw: '1.0', coverSize: 120, ringW: 1024, ringH: 24 };
+      if (b.length < 7) return { protoVer: 1, fw: '1.0', coverSize: 120, ringW: 1024, ringH: 24, setupDone: true, pairingEnabled: false };
+      const flags = b.length > 7 ? b[7] : 0;
       return {
         protoVer: b[0],
         fw: `${b[1]}.${b[2]}`,
         coverSize: b[3],
         ringW: b[4] | (b[5] << 8),
         ringH: b[6],
+        setupDone: Boolean(flags & 1),
+        pairingEnabled: Boolean(flags & 2),
       };
     }
     return this.enqueue(async () => {
       const dv = await this.chars.info.readValue();
       const b = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength);
+      const flags = b.length > 7 ? b[7] : 0;
       return {
         protoVer: b[0],
         fw: `${b[1]}.${b[2]}`,
         coverSize: b[3],
         ringW: b[4] | (b[5] << 8),
         ringH: b[6],
+        setupDone: Boolean(flags & 1),
+        pairingEnabled: Boolean(flags & 2),
       };
     });
+  }
+
+  async authenticate(token8) {
+    const p = this.waitForStatusFull([ST.PAIR_OK, ST.PAIR_REQ], 6000);
+    await this.writeControl(ctlPairAuth(token8));
+    const res = await p;
+    if (res.code === ST.PAIR_OK) return { ok: true, setupDone: Boolean(res.a & 1) };
+    return { ok: false, needCode: true };
+  }
+
+  async submitPairCode(codeStr, token8) {
+    const p = this.waitForStatusFull([ST.PAIR_OK, ST.PAIR_BAD], 6000);
+    await this.writeControl(ctlPairCode(codeStr, token8));
+    const res = await p;
+    if (res.code === ST.PAIR_OK) return { ok: true, setupDone: Boolean(res.a & 1) };
+    return { ok: false, attemptsLeft: res.a };
+  }
+
+  async completeFirstSetup() {
+    return this.writeControl(ctlSimple(OP.FIRST_SETUP_DONE));
+  }
+
+  async resetPairing() {
+    return this.writeControl(ctlSimple(OP.PAIR_RESET));
+  }
+
+  async setBeaconFlags(flags) {
+    return this.writeControl(ctlBeaconFlags(flags));
+  }
+
+  async setRotation(rot) {
+    return this.writeControl(ctlRotation(rot));
   }
 
   async readConfig() {

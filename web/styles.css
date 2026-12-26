@@ -947,3 +947,119 @@ body.dev-mode .stage {
 .map-area-label:hover {
   color: #ffffff;
 }
+
+/* ---- Pairing Code Overlay ---- */
+.pair-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  display: grid;
+  place-items: center;
+  background: rgba(6, 7, 10, 0.88);
+  backdrop-filter: blur(8px);
+}
+
+.pair-card {
+  width: min(320px, 90vw);
+  padding: 24px 22px;
+  border-radius: 18px;
+  border: 1px solid var(--border-strong);
+  background: #0b0d14;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+}
+
+.pair-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.pair-sub {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.pair-input {
+  width: 100%;
+  height: 46px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: #06070a;
+  text-align: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 1.35rem;
+  letter-spacing: 0.22em;
+}
+
+.pair-err {
+  margin: 0;
+  font-size: 0.78rem;
+  color: #f87171;
+}
+
+.pair-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+/* ---- Dev Serial Monitor & Beacon Log ---- */
+.serial-log {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #06070b;
+  border: 1px solid var(--border);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.73rem;
+  line-height: 1.38;
+  color: #cbd5e1;
+  height: 148px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.serial-send-row {
+  display: flex;
+  gap: 6px;
+}
+
+.serial-send-row input {
+  flex: 1;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: rgba(0, 0, 0, 0.35);
+  font-size: 0.82rem;
+}
+
+.beacon-log {
+  max-height: 106px;
+}
+
+.trait-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.trait-pill {
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.05);
+  font-size: 0.72rem;
+  color: var(--text);
+}
+
+.places-list {
+  max-height: 92px;
+}

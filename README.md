@@ -20,11 +20,11 @@ Pocket-sized round-display charm powered by a **Seeed Studio XIAO ESP32-C3** and
 |---|---|---|
 | `3V3` | – | `1. VCC` |
 | `GND` | – | `2. GND` |
-| `D8` | `GPIO8` | `3. SCL` (SPI2 SCK) |
-| `D10` | `GPIO10` | `4. SDA` (SPI2 MOSI) |
-| `D3` | `GPIO5` | `5. DC` |
-| `D1` | `GPIO3` | `6. CS` |
-| `D2` | `GPIO4` | `7. RST` |
+| `D10` | `GPIO10` | `3. SCL` (SPI2 SCK) |
+| `D8` | `GPIO8` | `4. SDA` (SPI2 MOSI) |
+| `D1` | `GPIO3` | `5. DC` |
+| `D2` | `GPIO4` | `6. CS` |
+| `D3` | `GPIO5` | `7. RST` |
 
 Keep `D0/GPIO2` and `D9/GPIO9` unconnected (strapping pins); `MISO` unused. See [docs/WIRING.md](docs/WIRING.md) for power and strapping notes.
 

@@ -1,4 +1,7 @@
-import { SHAPES, EXPR_AUTO, COVER_SIZE, MAP_MAX_BYTES, defaultConfig } from './protocol.js';
+import {
+  SHAPES, EXPR_AUTO, COVER_SIZE, MAP_MAX_BYTES,
+  BEACON_COMPANY_ID, BEACON_FLAG, decodeBeacon, defaultConfig,
+} from './protocol.js';
 import {
   EXPRS, RARE_FX, PUPILS, targetForExpr, drawEyesPreview, drawVinylPreview,
 } from './expressions.js';
@@ -12,6 +15,7 @@ import {
 import { nameColor, randomHarmoniousPair } from './color-names.js';
 import { CharmBle } from './ble.js';
 import { SpotifyBridge } from './spotify.js';
+import { CharmCloud, computeAdaptiveTraits } from './supabase.js';
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -53,13 +57,26 @@ function hsvToRgb(h, s, v) {
 
 // ---- App State ----
 const params = new URLSearchParams(window.location.search);
+const isSpotifyCallback = params.has('code') || params.has('error');
 const isDevMode = params.has('dev') || window.location.hash === '#dev';
 
 const ble = new CharmBle();
 const spotify = new SpotifyBridge();
+const cloud = new CharmCloud();
 
 let cfg = loadLocalCfg() || defaultConfig();
 let charmName = loadCharmName();
+let displayAngle = (() => {
+  try {
+    const v = Number(localStorage.getItem('charm.displayAngle.v1'));
+    if (Number.isFinite(v)) return ((Math.round(v) % 360) + 360) % 360;
+    const legacy = Number(localStorage.getItem('charm.displayRot.v1'));
+    if (Number.isInteger(legacy) && legacy >= 0 && legacy <= 3) return legacy * 90;
+    return 180;
+  } catch { return 180; }
+})();
+let cloudTraits = null;
+let cloudTimer = null;
 let homeActive = false;
 let activeExpr = EXPR_AUTO;
 let poseUntil = 0;
@@ -189,6 +206,7 @@ function setProgress(ratio, label) {
 let cfgTimer = null;
 function pushConfig() {
   saveLocalCfg();
+  scheduleCloudSync();
   if (!ble.connected) return;
   clearTimeout(cfgTimer);
   cfgTimer = setTimeout(() => ble.writeConfig(cfg).catch((e) => log(e.message)), 80);
@@ -531,6 +549,12 @@ async function refreshMapLocationAndRoads({ requestGeo = true, syncBle = false }
       log(e.message);
     }
   }
+
+  if (cloud.signedIn && mapLat !== null && mapLon !== null) {
+    cloud.recordPlace(cloud.charmRow?.id, { lat: mapLat, lon: mapLon, areaName: mapAreaName })
+      .then(() => refreshCloudInsights())
+      .catch(() => {});
+  }
 }
 
 function toggleMapMode(forceState = null) {
@@ -579,8 +603,9 @@ function updateConnUi() {
   const badge = $('modeBadge');
   if (badge) {
     const showVinyl = on ? deviceMode === 1 : playing;
-    const showMap = on ? deviceMode === 2 : (!playing && mapActive);
-    badge.textContent = showVinyl ? 'Vinyl Mode' : (showMap ? 'Vector Map' : 'Idle Pet');
+    const showPair = on && deviceMode === 2;
+    const showMap = !on && !playing && mapActive;
+    badge.textContent = showPair ? 'Pairing' : (showVinyl ? 'Vinyl Mode' : (showMap ? 'Vector Map' : 'Idle Pet'));
     badge.classList.toggle('vinyl', showVinyl);
   }
 }
@@ -1564,16 +1589,127 @@ function closePhoneVinyl() {
 
 $('btnClosePhoneVinyl').addEventListener('click', closePhoneVinyl);
 
+function getClientToken() {
+  const key = 'charm.clientToken.v1';
+  try {
+    const saved = localStorage.getItem(key);
+    if (saved && /^[0-9a-f]{16}$/i.test(saved)) {
+      const out = new Uint8Array(8);
+      for (let i = 0; i < 8; i++) out[i] = parseInt(saved.slice(i * 2, i * 2 + 2), 16);
+      return out;
+    }
+  } catch {}
+  const tok = new Uint8Array(8);
+  crypto.getRandomValues(tok);
+  try {
+    localStorage.setItem(key, Array.from(tok, (b) => b.toString(16).padStart(2, '0')).join(''));
+  } catch {}
+  return tok;
+}
+
+function promptPairCode(token8) {
+  return new Promise((resolve) => {
+    const overlay = $('pairOverlay');
+    const form = $('pairForm');
+    const input = $('pairCodeInput');
+    const errEl = $('pairError');
+    const submitBtn = $('pairSubmitBtn');
+    const cancelBtn = $('pairCancelBtn');
+
+    if (!overlay || !form || !input) {
+      resolve({ ok: false, setupDone: true });
+      return;
+    }
+
+    input.value = '';
+    errEl.textContent = '';
+    errEl.classList.add('hidden');
+    submitBtn.disabled = false;
+    overlay.classList.remove('hidden');
+    setTimeout(() => input.focus(), 40);
+
+    const cleanup = () => {
+      overlay.classList.add('hidden');
+      form.removeEventListener('submit', onSubmit);
+      cancelBtn.removeEventListener('click', onCancel);
+    };
+
+    const onCancel = () => {
+      cleanup();
+      resolve({ ok: false, setupDone: true });
+    };
+
+    const onSubmit = async (e) => {
+      e.preventDefault();
+      const digits = input.value.replace(/\D/g, '');
+      if (digits.length !== 6) {
+        errEl.textContent = 'Enter the 6-digit code shown on your charm.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      submitBtn.disabled = true;
+      errEl.classList.add('hidden');
+      try {
+        const res = await ble.submitPairCode(digits, token8);
+        if (res.ok) {
+          cleanup();
+          resolve(res);
+          return;
+        }
+        errEl.textContent = res.attemptsLeft > 0
+          ? `Incorrect code (${res.attemptsLeft} tries left)`
+          : 'Incorrect code — check the new code on screen';
+        errEl.classList.remove('hidden');
+        input.value = '';
+        input.focus();
+      } catch (err) {
+        errEl.textContent = err.message || 'Pairing failed';
+        errEl.classList.remove('hidden');
+      } finally {
+        submitBtn.disabled = false;
+      }
+    };
+
+    form.addEventListener('submit', onSubmit);
+    cancelBtn.addEventListener('click', onCancel);
+  });
+}
+
 async function onDeviceReady() {
   try {
     const info = await ble.readInfo();
     if ($('fwInfo')) $('fwInfo').textContent = `FW v${info.fw} · ${info.coverSize}px · ?dev=1`;
-    const devCfg = await ble.readConfig();
-    if (devCfg) {
-      cfg = devCfg;
-      syncUi();
+
+    let firstSetup = false;
+    if (info.pairingEnabled) {
+      const token = getClientToken();
+      let auth = await ble.authenticate(token);
+      if (!auth.ok && auth.needCode) {
+        log('Pairing code shown on Charm screen');
+        auth = await promptPairCode(token);
+        if (!auth.ok) {
+          await ble.disconnect();
+          updateConnUi();
+          return;
+        }
+      }
+      firstSetup = !auth.setupDone;
+    }
+
+    if (firstSetup) {
+      // First-time setup: connected app defines the charm's initial face & plays intro wakeup
+      await ble.writeConfig(cfg);
+      await ble.completeFirstSetup();
+      log('First setup complete: pushed face config & started intro wakeup');
+    } else {
+      const devCfg = await ble.readConfig();
+      if (devCfg) {
+        cfg = devCfg;
+        syncUi();
+      }
     }
     updateConnUi();
+    recordBehavior('ble_connect', { firstSetup });
     if (playing && !ble.isNative) await syncMediaToDevice();
   } catch (err) {
     log(err.message);
@@ -1581,7 +1717,10 @@ async function onDeviceReady() {
 }
 
 ble.onConnected = () => onDeviceReady();
-ble.onDisconnect = () => updateConnUi();
+ble.onDisconnect = () => {
+  updateConnUi();
+  recordBehavior('ble_disconnect');
+};
 ble.onMode = (m) => { deviceMode = m; updateConnUi(); };
 ble.onMusicSync = () => updateConnUi();
 ble.onTogglePhoneDev = () => togglePhoneVinyl();
@@ -1673,6 +1812,10 @@ function syncDevUi() {
   $('spinVal').textContent = `${cfg.spin * 2}°/s`;
   $('chkLockExpr').checked = cfg.expr !== EXPR_AUTO;
   for (const b of $('energySeg').children) b.classList.toggle('active', Number(b.dataset.idx) === cfg.energy);
+  if ($('rotSeg')) {
+    for (const b of $('rotSeg').children) b.classList.toggle('active', Number(b.dataset.deg) === displayAngle);
+  }
+  if ($('numRotDeg')) $('numRotDeg').value = String(displayAngle);
   const selId = cfg.expr !== EXPR_AUTO ? cfg.expr : activeExpr;
   for (const b of $('exprGrid').children) b.classList.toggle('active', Number(b.dataset.id) === selId);
 }
@@ -1700,6 +1843,31 @@ function initDevStudio() {
     energySeg.appendChild(b);
   });
 
+  const setCustomAngle = (deg) => {
+    const d = ((Math.round(Number(deg) || 0) % 360) + 360) % 360;
+    displayAngle = d;
+    try { localStorage.setItem('charm.displayAngle.v1', String(d)); } catch {}
+    syncUi();
+    if (ble.connected) ble.setRotation(d).catch((e) => log(e.message));
+  };
+
+  const rotSeg = $('rotSeg');
+  if (rotSeg) {
+    rotSeg.innerHTML = '';
+    [0, 90, 180, 270].forEach((deg) => {
+      const b = document.createElement('button');
+      b.className = 'chip';
+      b.textContent = `${deg}°`;
+      b.dataset.deg = deg;
+      b.onclick = () => setCustomAngle(deg);
+      rotSeg.appendChild(b);
+    });
+  }
+  $('btnRotSet')?.addEventListener('click', () => setCustomAngle($('numRotDeg')?.value));
+  $('numRotDeg')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); setCustomAngle($('numRotDeg').value); }
+  });
+
   const exprGrid = $('exprGrid');
   exprGrid.innerHTML = '';
   const mkExprBtn = (label, id) => {
@@ -1721,6 +1889,7 @@ function initDevStudio() {
       poseUntil = performance.now() + 3000;
       if ($('chkLockExpr').checked) { cfg.expr = id; pushConfig(); }
       else if (ble.connected) ble.sendPose(id, 3).catch((e) => log(e.message));
+      recordBehavior('pose', { expr: id });
       syncUi();
     };
     exprGrid.appendChild(b);
@@ -1740,6 +1909,7 @@ function initDevStudio() {
       rareUntil = performance.now() + 5500;
       for (const el of fxGrid.children) el.classList.toggle('active', Number(el.dataset.idx) === idx);
       if (ble.connected) ble.sendFx(idx).catch((e) => log(e.message));
+      recordBehavior('fx', { fx: idx });
     };
     fxGrid.appendChild(b);
   });
@@ -1762,6 +1932,7 @@ function initDevStudio() {
     activeExpr = 45;
     poseUntil = performance.now() + 1200;
     if (ble.connected) ble.wake().catch((e) => log(e.message));
+    recordBehavior('poke');
   };
 
   $('btnReroll').onclick = async () => {
@@ -1784,6 +1955,16 @@ function initDevStudio() {
     syncUi();
     if (ble.connected) await ble.resetConfig().catch((e) => log(e.message));
   };
+
+  $('btnPairReset')?.addEventListener('click', async () => {
+    if (!ble.connected) { log('Connect Charm first to reset pairing'); return; }
+    await ble.resetPairing().catch((e) => log(e.message));
+    log('Pairing & first-setup cleared on Charm');
+  });
+
+  initSerialMonitor();
+  initBeaconBench();
+  renderCloudPanel();
 
   for (const b of document.querySelectorAll('#pvAuto, #pvIdle, #pvVinyl, #pvMap')) {
     b.onclick = () => {
@@ -1885,33 +2066,79 @@ function initDevStudio() {
 
   $('btnSyncTrack').onclick = () => syncMediaToDevice();
 
-  // Spotify PKCE (dev mode desktop testing)
+  if (!coverRgb565) setCoverSource(buildSampleCover('Water Tyla'), true);
+  if (!ringBytes) updateRingFromInputs($('txtTitle').value, $('txtArtist').value);
+
+  if (!simStarted) {
+    simStarted = true;
+    startDevSimulator();
+  }
+}
+
+function openSpotifyDevPane() {
+  homeActive = false;
+  document.body.classList.remove('home-mode');
+  $('homePage')?.classList.add('hidden');
+  $('introOverlay')?.classList.add('hidden');
+  if (homeBlobRaf) { cancelAnimationFrame(homeBlobRaf); homeBlobRaf = 0; }
+  document.body.classList.add('dev-mode');
+  initDevStudio();
+  for (const x of document.querySelectorAll('#sourceTabs .chip')) {
+    x.classList.toggle('active', x.dataset.src === 'spotify');
+  }
+  $('paneManual')?.classList.add('hidden');
+  $('paneSpotify')?.classList.remove('hidden');
+  $('devDrawer')?.scrollIntoView({ behavior: 'smooth' });
+}
+
+let spotifyReady = false;
+function initSpotify() {
+  if (spotifyReady) return;
+  spotifyReady = true;
+
+  if (!coverRgb565) setCoverSource(buildSampleCover('Water Tyla'), true);
+  if (!ringBytes) updateRingFromInputs('Water', 'Tyla');
+
   const redirectUri = window.location.origin + window.location.pathname;
-  $('txtRedirect').value = redirectUri;
-  $('txtClientId').value = spotify.clientId;
-  $('btnCopyRedirect').onclick = () => navigator.clipboard?.writeText(redirectUri).catch(() => {});
-  $('btnSpotifyAuth').onclick = () => spotify.authorize($('txtClientId').value, redirectUri).catch((e) => log(e.message));
-  $('btnSpotifyLogout').onclick = () => {
+  if ($('txtRedirect')) $('txtRedirect').value = redirectUri;
+  if ($('txtClientId')) $('txtClientId').value = spotify.clientId;
+  if ($('spotifyHint') && window.location.hostname === 'localhost') {
+    $('spotifyHint').textContent = `Tip: Spotify rejects "localhost" in new apps — open http://127.0.0.1:${window.location.port || '8080'}/?dev=1 instead.`;
+    $('spotifyHint').classList.remove('hidden');
+  }
+
+  $('btnCopyRedirect')?.addEventListener('click', () => navigator.clipboard?.writeText(redirectUri).catch(() => {}));
+  $('btnSpotifyAuth')?.addEventListener('click', () => {
+    try { localStorage.setItem('charm.spotify.returnDev', isDevMode ? '1' : '0'); } catch {}
+    spotify.authorize($('txtClientId')?.value || spotify.clientId, redirectUri).catch((e) => {
+      if ($('spotifyStatus')) $('spotifyStatus').textContent = e.message;
+      log(e.message);
+    });
+  });
+  $('btnSpotifyLogout')?.addEventListener('click', () => {
     spotify.logout();
-    $('btnSpotifyAuth').classList.remove('hidden');
-    $('btnSpotifyLogout').classList.add('hidden');
+    $('btnSpotifyAuth')?.classList.remove('hidden');
+    $('btnSpotifyLogout')?.classList.add('hidden');
     if (playing) {
       playing = false;
       ble.sendPlayback(false, accentRgb, textInkRgb).catch(() => {});
       updateConnUi();
     }
-  };
+  });
 
-  spotify.onStatus = (msg) => { $('spotifyStatus').textContent = msg; };
+  spotify.onStatus = (msg) => {
+    if ($('spotifyStatus')) $('spotifyStatus').textContent = msg;
+  };
   spotify.onTrack = async (track) => {
     playing = track.playing;
     updateConnUi();
+    recordBehavior(track.playing ? 'music_start' : 'music_stop', { title: track.title || '' });
     if (!track.playing) {
       if (ble.connected) await ble.sendPlayback(false, accentRgb, textInkRgb).catch((e) => log(e.message));
       return;
     }
-    $('txtTitle').value = track.title;
-    $('txtArtist').value = track.artist;
+    if ($('txtTitle')) $('txtTitle').value = track.title;
+    if ($('txtArtist')) $('txtArtist').value = track.artist;
     updateRingFromInputs(track.title, track.artist);
     if (track.albumArtUrl) {
       try { setCoverSource(await loadImage(track.albumArtUrl, true), true); }
@@ -1920,23 +2147,287 @@ function initDevStudio() {
     if (ble.connected) await syncMediaToDevice();
   };
 
-  setCoverSource(buildSampleCover('Water Tyla'), true);
-  updateRingFromInputs($('txtTitle').value, $('txtArtist').value);
+  if (isSpotifyCallback) {
+    openSpotifyDevPane();
+    if ($('spotifyStatus')) $('spotifyStatus').textContent = 'Completing Spotify login...';
+  }
 
   spotify.handleCallback()
     .then((ok) => {
+      let returnDev = false;
+      if (ok) {
+        try {
+          returnDev = localStorage.getItem('charm.spotify.returnDev') === '1';
+          localStorage.removeItem('charm.spotify.returnDev');
+        } catch {}
+        if (returnDev) {
+          history.replaceState({}, '', window.location.pathname + '?dev=1');
+        }
+        openSpotifyDevPane();
+      }
       if (ok || spotify.authenticated) {
-        $('btnSpotifyAuth').classList.add('hidden');
-        $('btnSpotifyLogout').classList.remove('hidden');
+        $('btnSpotifyAuth')?.classList.add('hidden');
+        $('btnSpotifyLogout')?.classList.remove('hidden');
+        if (ok && $('spotifyStatus')) $('spotifyStatus').textContent = 'Connected to Spotify — checking playback...';
         spotify.startPolling(4000);
       }
     })
-    .catch((e) => log(e.message));
+    .catch((e) => {
+      openSpotifyDevPane();
+      if ($('spotifyStatus')) $('spotifyStatus').textContent = e.message;
+      log(e.message);
+    });
+}
 
-  if (!simStarted) {
-    simStarted = true;
-    startDevSimulator();
+let serialMonitorReady = false;
+function initSerialMonitor() {
+  if (serialMonitorReady) return;
+  serialMonitorReady = true;
+
+  const box = $('serialBox');
+  const btnConn = $('btnSerialConnect');
+  const btnDisc = $('btnSerialDisconnect');
+  const btnClear = $('btnSerialClear');
+  const cmdInput = $('serialCmdInput');
+  const sendForm = $('serialSendForm');
+  if (!box || !btnConn) return;
+
+  let port = null;
+  let reader = null;
+  let writer = null;
+  let reading = false;
+  const lines = [];
+
+  const appendLine = (text) => {
+    const t = new Date().toTimeString().slice(0, 8);
+    lines.push(`[${t}] ${text}`);
+    if (lines.length > 400) lines.splice(0, lines.length - 400);
+    box.textContent = lines.join('\n');
+    box.scrollTop = box.scrollHeight;
+  };
+
+  const setConnectedUi = (on) => {
+    btnConn.classList.toggle('hidden', on);
+    btnDisc.classList.toggle('hidden', !on);
+  };
+
+  const closeSerial = async () => {
+    reading = false;
+    try { await reader?.cancel(); } catch {}
+    try { reader?.releaseLock(); } catch {}
+    try { writer?.releaseLock(); } catch {}
+    try { await port?.close(); } catch {}
+    port = null;
+    reader = null;
+    writer = null;
+    setConnectedUi(false);
+    appendLine('--- Serial disconnected ---');
+  };
+
+  const sendSerial = async (cmd) => {
+    if (!writer) { appendLine('! Connect serial port first'); return; }
+    const data = new TextEncoder().encode(cmd.endsWith('\n') ? cmd : `${cmd}\n`);
+    await writer.write(data);
+  };
+
+  if (!('serial' in navigator)) {
+    box.textContent = 'Web Serial is not supported in this browser (use Chrome or Edge on desktop).';
+    btnConn.disabled = true;
+    return;
   }
+
+  btnConn.onclick = async () => {
+    try {
+      port = await navigator.serial.requestPort();
+      await port.open({ baudRate: 115200 });
+      setConnectedUi(true);
+      lines.length = 0;
+      appendLine('--- Connected at 115200 baud ---');
+      writer = port.writable.getWriter();
+
+      const decoder = new TextDecoderStream();
+      port.readable.pipeTo(decoder.writable).catch(() => {});
+      reader = decoder.readable.getReader();
+      reading = true;
+
+      let buf = '';
+      while (reading) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        buf += value;
+        const parts = buf.split(/\r?\n/);
+        buf = parts.pop() || '';
+        for (const line of parts) {
+          if (line.length) appendLine(line);
+        }
+      }
+    } catch (err) {
+      appendLine(`! ${err.message}`);
+      await closeSerial();
+    }
+  };
+
+  btnDisc.onclick = () => closeSerial();
+  btnClear.onclick = () => { lines.length = 0; box.textContent = ''; };
+  for (const b of document.querySelectorAll('[data-serial-cmd]')) {
+    b.onclick = () => sendSerial(b.dataset.serialCmd).catch((e) => appendLine(`! ${e.message}`));
+  }
+  sendForm?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const v = cmdInput.value.trim();
+    if (!v) return;
+    cmdInput.value = '';
+    sendSerial(v).catch((err) => appendLine(`! ${err.message}`));
+  });
+}
+
+let beaconReady = false;
+function initBeaconBench() {
+  if (beaconReady) return;
+  beaconReady = true;
+
+  const chkLost = $('chkBeaconLost');
+  const chkSos = $('chkBeaconSos');
+  const btnScan = $('btnScanCharms');
+  const statusEl = $('beaconStatus');
+  const logEl = $('beaconLog');
+  if (!btnScan || !logEl) return;
+
+  const pushBeaconFlags = () => {
+    const flags = (chkLost?.checked ? BEACON_FLAG.LOST : 0) | (chkSos?.checked ? BEACON_FLAG.SOS : 0);
+    if (ble.connected) {
+      ble.setBeaconFlags(flags).catch((e) => log(e.message));
+      statusEl.textContent = `Updated beacon flags (0x${flags.toString(16).padStart(2, '0')})`;
+    } else {
+      statusEl.textContent = 'Connect Charm to update its beacon flags';
+    }
+  };
+  chkLost?.addEventListener('change', pushBeaconFlags);
+  chkSos?.addEventListener('change', pushBeaconFlags);
+
+  let activeScan = null;
+  let lastSpotted = null;
+  const sightings = new Map();
+  const lastCloudPushAt = new Map();
+
+  const focusMapOnSighting = (s) => {
+    if (!s || !Number.isFinite(s.lat) || !Number.isFinite(s.lon)) return;
+    mapLat = s.lat;
+    mapLon = s.lon;
+    charmWorld = latLonToWorld(s.lat, s.lon);
+    prefetchBoundedTiles(charmWorld.x, charmWorld.y, charmWorld.x, charmWorld.y, layout.stageW, layout.stageH, 1, 2);
+    mapAreaName = `${s.charmIdHex} · ${s.rssi ?? '?'} dBm`;
+    if ($('mapAreaLabel')) $('mapAreaLabel').textContent = mapAreaName;
+    if (!mapActive) toggleMapMode(true);
+  };
+
+  const renderSightings = () => {
+    logEl.innerHTML = '';
+    for (const s of sightings.values()) {
+      const p = document.createElement('div');
+      const tags = [s.lost ? 'LOST' : null, s.sos ? 'SOS' : null, s.setupDone ? 'PAIRED' : 'NEW'].filter(Boolean).join(' · ');
+      const loc = Number.isFinite(s.lat) ? ` @ ${s.lat.toFixed(4)},${s.lon.toFixed(4)}` : '';
+      p.textContent = `${s.charmIdHex} · ${tags} · ${s.rssi ?? '?'} dBm${loc} · ${s.seenAt}`;
+      logEl.appendChild(p);
+    }
+  };
+
+  if (navigator.bluetooth) {
+    navigator.bluetooth.addEventListener('advertisementreceived', (ev) => {
+      if (!activeScan) return;
+      const raw = ev.manufacturerData?.get(BEACON_COMPANY_ID);
+      if (!raw) return;
+      const parsed = decodeBeacon(raw);
+      if (!parsed) return;
+      const entry = {
+        ...parsed,
+        rssi: ev.rssi,
+        lat: mapLat,
+        lon: mapLon,
+        seenAt: new Date().toTimeString().slice(0, 8),
+      };
+      lastSpotted = entry;
+      sightings.set(parsed.charmIdHex, entry);
+      if ($('txtTrackCharmId') && !$('txtTrackCharmId').value) $('txtTrackCharmId').value = parsed.charmIdHex;
+      renderSightings();
+      statusEl.textContent = `Spotted ${parsed.charmIdHex} (${ev.rssi ?? '?'} dBm) without pairing`;
+      if (Number.isFinite(mapLat) && Number.isFinite(mapLon)) {
+        focusMapOnSighting(entry);
+        const nowMs = Date.now();
+        if (cloud.signedIn && nowMs - (lastCloudPushAt.get(parsed.charmIdHex) || 0) > 15000) {
+          lastCloudPushAt.set(parsed.charmIdHex, nowMs);
+          cloud.reportSighting({
+            charmIdHex: parsed.charmIdHex,
+            lat: mapLat,
+            lon: mapLon,
+            rssi: ev.rssi ?? null,
+            flags: parsed.flags,
+          }).catch(() => {});
+        }
+      }
+    });
+  }
+
+  $('btnShowSightingMap')?.addEventListener('click', () => {
+    if (!lastSpotted) {
+      statusEl.textContent = 'Scan a nearby Charm first';
+      return;
+    }
+    focusMapOnSighting(lastSpotted);
+  });
+
+  $('btnTrackCharm')?.addEventListener('click', async () => {
+    const id = ($('txtTrackCharmId')?.value || '').trim().toLowerCase();
+    if (!id) { statusEl.textContent = 'Enter a Charm ID (e.g. ac:27:6e:81:e7:44)'; return; }
+    if (!cloud.signedIn) { statusEl.textContent = 'Sign in to Supabase to fetch remote sightings'; return; }
+    try {
+      const rows = await cloud.fetchSightings(id, 5);
+      if (!rows.length) { statusEl.textContent = `No cloud sightings yet for ${id}`; return; }
+      const top = rows[0];
+      const entry = {
+        charmIdHex: top.charm_id_hex,
+        lat: top.lat,
+        lon: top.lon,
+        rssi: top.rssi,
+        lost: Boolean(top.flags & BEACON_FLAG.LOST),
+        sos: Boolean(top.flags & BEACON_FLAG.SOS),
+        setupDone: Boolean(top.flags & BEACON_FLAG.SETUP),
+        seenAt: new Date(top.seen_at).toTimeString().slice(0, 8),
+      };
+      lastSpotted = entry;
+      sightings.set(entry.charmIdHex, entry);
+      renderSightings();
+      focusMapOnSighting(entry);
+      statusEl.textContent = `Showing latest cloud sighting for ${entry.charmIdHex}`;
+    } catch (e) {
+      statusEl.textContent = e.message;
+    }
+  });
+
+  btnScan.onclick = async () => {
+    if (activeScan) {
+      try { activeScan.stop(); } catch {}
+      activeScan = null;
+      btnScan.textContent = 'Scan Nearby Charms';
+      statusEl.textContent = `Stopped (${sightings.size} charm${sightings.size === 1 ? '' : 's'} seen)`;
+      return;
+    }
+    if (!navigator.bluetooth?.requestLEScan) {
+      statusEl.textContent = 'BLE scan unavailable (enable chrome://flags/#enable-experimental-web-platform-features)';
+      return;
+    }
+    if (mapLat === null || mapLon === null) {
+      refreshMapLocationAndRoads({ requestGeo: true, syncBle: false }).catch(() => {});
+    }
+    try {
+      activeScan = await navigator.bluetooth.requestLEScan({ acceptAllAdvertisements: true });
+      btnScan.textContent = 'Stop Scan';
+      statusEl.textContent = 'Scanning for nearby Charm beacons (no pairing needed)...';
+    } catch (err) {
+      statusEl.textContent = err.message || 'Scan cancelled';
+    }
+  };
 }
 
 function startDevSimulator() {
@@ -2068,7 +2559,186 @@ $('btnEnterPet')?.addEventListener('click', enterPetFromHome);
 $('btnEnterPetNav')?.addEventListener('click', enterPetFromHome);
 $('btnHomeLink')?.addEventListener('click', openHomePage);
 
+// ---- Supabase Cloud Profile Sync, Adaptive Behavior & Places ----
+function renderCloudPanel() {
+  if ($('txtSbUrl') && !$('txtSbUrl').value) $('txtSbUrl').value = cloud.url;
+  if ($('txtSbKey') && !$('txtSbKey').value) $('txtSbKey').value = cloud.anonKey;
+
+  const signedIn = cloud.signedIn;
+  $('sbAuthRow')?.classList.toggle('hidden', signedIn);
+  $('btnSbSignIn')?.classList.toggle('hidden', signedIn);
+  $('btnSbSignUp')?.classList.toggle('hidden', signedIn);
+  $('btnSbSignOut')?.classList.toggle('hidden', !signedIn);
+
+  if ($('sbStatus')) {
+    if (!cloud.configured) {
+      $('sbStatus').textContent = 'Paste Supabase URL & Anon Key (or set .env)';
+    } else if (!signedIn) {
+      $('sbStatus').textContent = 'Ready · sign in to sync profile & places';
+    } else {
+      $('sbStatus').textContent = `Synced as ${cloud.userEmail || cloud.userId}`;
+    }
+  }
+
+  const traitsEl = $('sbTraits');
+  if (traitsEl) {
+    traitsEl.innerHTML = '';
+    if (cloudTraits) {
+      const items = [
+        `Playful ${cloudTraits.playfulness}%`,
+        `Music ${cloudTraits.musicAffinity}%`,
+        `Explorer ${cloudTraits.explorer}%`,
+        `Events ${cloudTraits.interactionCount}`,
+      ];
+      for (const txt of items) {
+        const span = document.createElement('span');
+        span.className = 'trait-pill';
+        span.textContent = txt;
+        traitsEl.appendChild(span);
+      }
+    }
+  }
+}
+
+function renderCloudPlaces(places) {
+  const el = $('sbPlaces');
+  if (!el) return;
+  el.innerHTML = '';
+  if (!places.length) {
+    const d = document.createElement('div');
+    d.textContent = 'No places recorded yet.';
+    el.appendChild(d);
+    return;
+  }
+  for (const p of places) {
+    const d = document.createElement('div');
+    const when = p.last_seen_at ? new Date(p.last_seen_at).toLocaleDateString() : '';
+    d.textContent = `${p.area_name || 'place'} (${Number(p.lat).toFixed(3)}, ${Number(p.lon).toFixed(3)}) · ${p.visit_count || 1}x · ${when}`;
+    el.appendChild(d);
+  }
+}
+
+async function refreshCloudInsights() {
+  if (!cloud.signedIn) return;
+  const [events, places] = await Promise.all([
+    cloud.fetchRecentEvents(cloud.charmRow?.id, 50),
+    cloud.fetchPlaces(cloud.charmRow?.id, 15),
+  ]);
+  cloudTraits = computeAdaptiveTraits(events, places.length, cloudTraits);
+  renderCloudPanel();
+  renderCloudPlaces(places);
+}
+
+async function syncCloudProfile(pullFirst = false) {
+  if (!cloud.signedIn) return;
+  try {
+    if (pullFirst) {
+      const remote = await cloud.fetchCharm('primary');
+      if (remote) {
+        if (remote.name && remote.name !== charmName) {
+          charmName = remote.name;
+          try { localStorage.setItem('charm.name.v1', charmName); } catch {}
+        }
+        if (remote.config && typeof remote.config === 'object' && Array.isArray(remote.config.body)) {
+          cfg = { ...defaultConfig(), ...remote.config };
+          saveLocalCfg();
+          syncUi();
+          if (ble.connected) ble.writeConfig(cfg).catch(() => {});
+        }
+        if (remote.traits) cloudTraits = remote.traits;
+      }
+    }
+    await cloud.upsertCharm({
+      deviceId: 'primary',
+      name: charmName || 'charm',
+      config: cfg,
+      traits: cloudTraits,
+    });
+    await refreshCloudInsights();
+  } catch (err) {
+    if ($('sbStatus')) $('sbStatus').textContent = err.message;
+    log(`Cloud: ${err.message}`);
+  }
+}
+
+function scheduleCloudSync() {
+  if (!cloud.signedIn) return;
+  clearTimeout(cloudTimer);
+  cloudTimer = setTimeout(() => { syncCloudProfile(false); }, 1200);
+}
+
+function recordBehavior(eventType, payload = {}) {
+  if (!cloud.signedIn) return;
+  cloud.logEvent(cloud.charmRow?.id, eventType, payload)
+    .then(() => refreshCloudInsights())
+    .then(() => {
+      if (cloudTraits && cfg.expr === EXPR_AUTO && cloudTraits.suggestedEnergy !== cfg.energy) {
+        cfg.energy = cloudTraits.suggestedEnergy;
+        syncUi();
+        if (ble.connected) ble.writeConfig(cfg).catch(() => {});
+      }
+      scheduleCloudSync();
+    })
+    .catch(() => {});
+}
+
+let cloudUiReady = false;
+async function initCloudSync() {
+  await cloud.loadEnv();
+  if (!cloudUiReady) {
+    cloudUiReady = true;
+    $('btnSbSaveCfg')?.addEventListener('click', () => {
+      cloud.saveLocalConfig($('txtSbUrl')?.value || '', $('txtSbKey')?.value || '');
+      renderCloudPanel();
+    });
+    $('btnSbSignIn')?.addEventListener('click', async () => {
+      try {
+        cloud.saveLocalConfig($('txtSbUrl')?.value || cloud.url, $('txtSbKey')?.value || cloud.anonKey);
+        await cloud.signIn($('txtSbEmail')?.value.trim() || '', $('txtSbPass')?.value || '');
+        await syncCloudProfile(true);
+        renderCloudPanel();
+      } catch (e) {
+        if ($('sbStatus')) $('sbStatus').textContent = e.message;
+      }
+    });
+    $('btnSbSignUp')?.addEventListener('click', async () => {
+      try {
+        cloud.saveLocalConfig($('txtSbUrl')?.value || cloud.url, $('txtSbKey')?.value || cloud.anonKey);
+        const res = await cloud.signUp($('txtSbEmail')?.value.trim() || '', $('txtSbPass')?.value || '');
+        if (res.access_token) {
+          await syncCloudProfile(false);
+        } else if ($('sbStatus')) {
+          $('sbStatus').textContent = 'Check your email to confirm sign up, then Sign In.';
+        }
+        renderCloudPanel();
+      } catch (e) {
+        if ($('sbStatus')) $('sbStatus').textContent = e.message;
+      }
+    });
+    $('btnSbSignOut')?.addEventListener('click', async () => {
+      await cloud.signOut();
+      cloudTraits = null;
+      renderCloudPanel();
+      renderCloudPlaces([]);
+    });
+    $('btnSbSync')?.addEventListener('click', () => syncCloudProfile(true));
+  }
+  renderCloudPanel();
+  if (cloud.signedIn) {
+    await syncCloudProfile(true);
+    if (mapLat !== null && mapLon !== null) {
+      cloud.recordPlace(cloud.charmRow?.id, { lat: mapLat, lon: mapLon, areaName: mapAreaName })
+        .then(() => refreshCloudInsights())
+        .catch(() => {});
+    }
+  }
+}
+
 // ---- Boot ----
+if (!ble.isNative) {
+  initSpotify();
+}
+initCloudSync();
 if (isDevMode) {
   document.body.classList.add('dev-mode');
   initDevStudio();
@@ -2083,14 +2753,15 @@ updateConnUi();
 
 const shouldShowHome = !ble.isNative
   && !isDevMode
+  && !isSpotifyCallback
   && !params.has('pet')
   && (params.has('home') || (!hasEnteredWeb() && !charmName));
 
 if (shouldShowHome) {
   openHomePage();
-} else if (!charmName || params.has('intro')) {
+} else if (!isSpotifyCallback && (!charmName || params.has('intro'))) {
   showIntro(false);
-} else if (!isDevMode) {
+} else if (!isDevMode && !isSpotifyCallback) {
   showLaunchSplash();
 }
 document.fonts?.ready.then(() => {

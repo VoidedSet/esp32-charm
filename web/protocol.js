@@ -22,13 +22,20 @@ export const OP = {
   COVER_BEGIN: 0x10, COVER_COMMIT: 0x11, RING_BEGIN: 0x12, RING_COMMIT: 0x13,
   MAP_BEGIN: 0x14, MAP_COMMIT: 0x15,
   RESET: 0x20, REROLL: 0x21, CLEAR_COVER: 0x30,
+  PAIR_AUTH: 0x40, PAIR_CODE: 0x41, PAIR_RESET: 0x42,
+  FIRST_SETUP_DONE: 0x43, BEACON_FLAGS: 0x44, ROTATION: 0x45,
 };
 export const ST = {
   COVER_OK: 0x01, RING_OK: 0x02, MAP_OK: 0x03,
   COVER_BAD: 0x81, RING_BAD: 0x82, MAP_BAD: 0x83,
   MODE: 0x10,
+  PAIR_OK: 0x20, PAIR_REQ: 0x21, PAIR_BAD: 0xA1,
 };
 export const PKT = { COVER: 1, RING: 2, MAP: 3 };
+
+export const BEACON_COMPANY_ID = 0xFFFF;
+export const BEACON_VER = 1;
+export const BEACON_FLAG = { LOST: 1, SOS: 2, SETUP: 4 };
 
 export const SHAPES = ['dot', 'circle', 'cat', 'acorn'];
 export const EXPR_AUTO = 255;
@@ -72,6 +79,52 @@ export const ctlMapMode = (active, timeOfDay = 0) => Uint8Array.of(OP.MAP_MODE, 
 export const ctlSimple = (op) => Uint8Array.of(op);
 export function ctlCommit(op, len, sum) {
   return Uint8Array.of(op, len & 255, (len >> 8) & 255, sum & 255, (sum >> 8) & 255);
+}
+
+export function ctlPairAuth(token8) {
+  const out = new Uint8Array(9);
+  out[0] = OP.PAIR_AUTH;
+  for (let i = 0; i < 8; i++) out[1 + i] = token8[i] & 255;
+  return out;
+}
+
+export function ctlPairCode(codeStr, token8) {
+  const clean = String(codeStr || '').replace(/\D/g, '').padStart(6, '0').slice(0, 6);
+  const out = new Uint8Array(15);
+  out[0] = OP.PAIR_CODE;
+  for (let i = 0; i < 6; i++) out[1 + i] = clean.charCodeAt(i);
+  for (let i = 0; i < 8; i++) out[7 + i] = token8[i] & 255;
+  return out;
+}
+
+export const ctlBeaconFlags = (flags) => Uint8Array.of(OP.BEACON_FLAGS, flags & 255);
+export const ctlRotation = (deg) => {
+  const d = ((Math.round(deg) % 360) + 360) % 360;
+  return Uint8Array.of(OP.ROTATION, d & 255, (d >> 8) & 255);
+};
+
+export function decodeBeacon(input) {
+  const u = input instanceof DataView
+    ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
+    : new Uint8Array(input);
+  let off = 0;
+  if (u.length >= 12 && u[0] === 0xff && u[1] === 0xff && u[2] === 0x43 && u[3] === 0x48) {
+    off = 2;
+  } else if (u.length < 10 || u[0] !== 0x43 || u[1] !== 0x48) {
+    return null;
+  }
+  const version = u[off + 2];
+  const flags = u[off + 3];
+  const idBytes = u.subarray(off + 4, off + 10);
+  const charmIdHex = Array.from(idBytes, (b) => b.toString(16).padStart(2, '0')).join(':');
+  return {
+    version,
+    flags,
+    lost: Boolean(flags & BEACON_FLAG.LOST),
+    sos: Boolean(flags & BEACON_FLAG.SOS),
+    setupDone: Boolean(flags & BEACON_FLAG.SETUP),
+    charmIdHex,
+  };
 }
 
 export function dataPacket(type, offset, payload) {

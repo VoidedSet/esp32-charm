@@ -7,11 +7,11 @@
 #define PROTO_VER    1
 
 // ---- Wiring (XIAO ESP32-C3 -> GC9A01), GPIO numbers --------------------
-constexpr int PIN_SCLK = 8;   // D8
-constexpr int PIN_MOSI = 10;  // D10
-constexpr int PIN_DC   = 5;   // D3
-constexpr int PIN_CS   = 3;   // D1
-constexpr int PIN_RST  = 4;   // D2
+constexpr int PIN_SCLK = 10;  // D10
+constexpr int PIN_MOSI = 8;   // D8
+constexpr int PIN_DC   = 3;   // D1
+constexpr int PIN_CS   = 4;   // D2
+constexpr int PIN_RST  = 5;   // D3
 
 #ifndef SPI_WRITE_HZ
 #define SPI_WRITE_HZ 40000000
@@ -63,13 +63,22 @@ enum : uint8_t {
   OP_RING_BEGIN = 0x12,  OP_RING_COMMIT = 0x13,
   OP_MAP_BEGIN = 0x14,   OP_MAP_COMMIT = 0x15,
   OP_RESET = 0x20, OP_REROLL = 0x21, OP_CLEAR_COVER = 0x30,
+  OP_PAIR_AUTH = 0x40, OP_PAIR_CODE = 0x41, OP_PAIR_RESET = 0x42,
+  OP_FIRST_SETUP_DONE = 0x43, OP_BEACON_FLAGS = 0x44, OP_ROTATION = 0x45,
 };
 enum : uint8_t {
   ST_COVER_OK = 0x01, ST_RING_OK = 0x02, ST_MAP_OK = 0x03,
   ST_COVER_BAD = 0x81, ST_RING_BAD = 0x82, ST_MAP_BAD = 0x83,
   ST_MODE = 0x10,
+  ST_PAIR_OK = 0x20, ST_PAIR_REQ = 0x21, ST_PAIR_BAD = 0xA1,
 };
 enum : uint8_t { PKT_COVER = 1, PKT_RING = 2, PKT_MAP = 3 };
+
+constexpr uint16_t BEACON_COMPANY_ID = 0xFFFF;
+constexpr uint8_t  BEACON_VER        = 1;
+constexpr uint8_t  BEACON_FLAG_LOST  = 1 << 0;
+constexpr uint8_t  BEACON_FLAG_SOS   = 1 << 1;
+constexpr uint8_t  BEACON_FLAG_SETUP = 1 << 2;
 
 inline uint16_t fletcher16(const uint8_t* d, size_t n) {
   uint16_t s1 = 0, s2 = 0;

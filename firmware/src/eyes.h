@@ -34,6 +34,7 @@ enum Reaction : uint8_t { R_CONNECT, R_DISCONNECT, R_WAKE, R_MUSIC_START, R_MUSI
 enum StarState : uint8_t {
   S_IDLE = 0,
   S_DOZE, S_MICROSLEEP, S_SLEEP, S_DREAMING,
+  S_INTRO_WAKEUP,
   S_RARE_RAINBOW, S_RARE_HEARTS, S_RARE_STARS,
   S_RARE_GLITCH, S_RARE_MATRIX, S_RARE_SPIRAL,
   S_RARE_LOADING, S_RARE_ERROR, S_RARE_DERP,
@@ -54,6 +55,8 @@ class EyeEngine {
   void setSeed(uint32_t seed) { eyeSeed_ = seed ? seed : 0xDEADBEEFu; }
   void pose(uint8_t id, uint32_t holdMs, uint8_t chainId = EXPR_AUTO, uint32_t chainHold = 0);
   void triggerRare(uint8_t rareIdx);
+  void startIntroWakeup();
+  void startWaitingForSetup();
   void react(Reaction r);
   void poke();
   void update(uint32_t now, float dt);
@@ -79,7 +82,7 @@ class EyeEngine {
   void setState(StarState s);
   void setupRareTarget(StarState s);
   void checkRare();
-  void drawEye(int cx, int cy, bool isLeft);
+  void drawEye(float cx, float cy, bool isLeft, float headRot, float breathScale);
   void drawSpecialFX(int cx, int cy);
   void drawFXMatrix();
   void drawFXStarfield();
@@ -111,6 +114,7 @@ class EyeEngine {
 
   float dozeLevel_ = 0;
   float rarePhase_ = 0;
+  float floatT_ = 0;
   uint8_t lastRarePick_ = 255;
 
   // Per-eye FX state set inside drawEye()

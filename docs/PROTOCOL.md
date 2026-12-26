@@ -14,8 +14,8 @@ Device name: `Charm`. Advertises the service UUID below (Web Bluetooth filters o
 (`…` = `-5b1e-4f6a-9d2c-1a8e0c4b7f00`.) All multi-byte ints little-endian.
 
 ## INFO (read, 8 bytes)
-`[protoVer, fwMajor, fwMinor, coverSize, ringW lo, ringW hi, ringH, reserved]`
-→ v1: `1, 1, 0, 120, 0x00, 0x04 (=1024), 24, 0`.
+`[protoVer, fwMajor, fwMinor, coverSize, ringW lo, ringW hi, ringH, flags]`
+→ v1: `1, 1, 0, 120, 0x00, 0x04 (=1024), 24, flags` (`bit0=setupDone`, `bit1=pairingEnabled`).
 
 ## CONFIG (16 bytes, persisted in NVS after 2 s)
 | idx | field |
@@ -47,6 +47,12 @@ Device name: `Charm`. Advertises the service UUID below (Web Bluetooth filters o
 | 0x20 | – | RESET config to defaults |
 | 0x21 | – | REROLL weighted seed colorway + shape |
 | 0x30 | – | CLEAR_COVER (placeholder label, no art) |
+| 0x40 | token[8] | PAIR_AUTH: authenticate with remembered 8-byte client token |
+| 0x41 | code[6], token[8] | PAIR_CODE: verify 6-digit pairing code shown on device & trust token |
+| 0x42 | – | PAIR_RESET: clear trusted tokens & reset `setupDone` |
+| 0x43 | – | FIRST_SETUP_DONE: mark `setupDone` in NVS & trigger one-time intro wakeup |
+| 0x44 | flags(u8) | BEACON_FLAGS: `bit0=lost`, `bit1=sos` |
+| 0x45 | deg u16 | ROTATION: custom screen angle (`0..359` deg, persisted in NVS) |
 
 ## DATA packet (write without response)
 `[type, offset u16, payload…]` — type 1 = cover bytes, 2 = ring bytes, 3 = vector map bytes. `offset` is a byte
@@ -63,7 +69,12 @@ Fletcher-16: `s1=(s1+b)%255; s2=(s2+s1)%255; return s2<<8|s1`.
 
 ## STATUS notifications `[code, a, b, c]`
 `0x01` cover ok · `0x02` ring ok · `0x03` map ok · `0x81` cover rejected · `0x82` ring rejected · `0x83` map rejected ·
-`0x10` mode (a: 0 idle, 1 vinyl, 2 map).
+`0x10` mode (a: 0 idle, 1 vinyl, 2 pair) ·
+`0x20` pair ok (a: setupDone 0/1) · `0x21` pair code required (displayed on screen) · `0xA1` pair bad code (a: attempts left).
+
+## BLE Crowdsourcing Beacon (Scan Response Manufacturer Data)
+Company ID `0xFFFF`, 10-byte payload (`12` bytes on wire with Company ID):
+`['C', 'H', version=1, flags(bit0=lost, bit1=sos, bit2=setupDone), charmId[0..5]]`
 
 ## Transfer sequence
 `COVER_BEGIN → DATA… → COVER_COMMIT → wait STATUS 0x01/0x81`, then same for ring, then

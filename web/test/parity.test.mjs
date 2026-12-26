@@ -36,6 +36,9 @@ test('protocol constants match firmware/src/config.h and eyes.h', () => {
     ['RING_BEGIN', 'OP_RING_BEGIN'], ['RING_COMMIT', 'OP_RING_COMMIT'],
     ['MAP_BEGIN', 'OP_MAP_BEGIN'], ['MAP_COMMIT', 'OP_MAP_COMMIT'],
     ['RESET', 'OP_RESET'], ['REROLL', 'OP_REROLL'], ['CLEAR_COVER', 'OP_CLEAR_COVER'],
+    ['PAIR_AUTH', 'OP_PAIR_AUTH'], ['PAIR_CODE', 'OP_PAIR_CODE'],
+    ['PAIR_RESET', 'OP_PAIR_RESET'], ['FIRST_SETUP_DONE', 'OP_FIRST_SETUP_DONE'],
+    ['BEACON_FLAGS', 'OP_BEACON_FLAGS'], ['ROTATION', 'OP_ROTATION'],
   ];
   for (const [jsKey, fwName] of opPairs) assert.equal(OP[jsKey], fwConst(configH, fwName));
 
@@ -43,6 +46,7 @@ test('protocol constants match firmware/src/config.h and eyes.h', () => {
     ['COVER_OK', 'ST_COVER_OK'], ['RING_OK', 'ST_RING_OK'], ['MAP_OK', 'ST_MAP_OK'],
     ['COVER_BAD', 'ST_COVER_BAD'], ['RING_BAD', 'ST_RING_BAD'], ['MAP_BAD', 'ST_MAP_BAD'],
     ['MODE', 'ST_MODE'],
+    ['PAIR_OK', 'ST_PAIR_OK'], ['PAIR_REQ', 'ST_PAIR_REQ'], ['PAIR_BAD', 'ST_PAIR_BAD'],
   ];
   for (const [jsKey, fwName] of stPairs) assert.equal(ST[jsKey], fwConst(configH, fwName));
 

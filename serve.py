@@ -36,7 +36,13 @@ class CharmHandler(http.server.SimpleHTTPRequestHandler):
                 or os.environ.get("MAP_API_KEY")
                 or ""
             )
-            body = json.dumps({"cartoApiKey": key}).encode("utf-8")
+            sb_url = env.get("SUPABASE_URL") or os.environ.get("SUPABASE_URL") or ""
+            sb_key = env.get("SUPABASE_ANON_KEY") or os.environ.get("SUPABASE_ANON_KEY") or ""
+            body = json.dumps({
+                "cartoApiKey": key,
+                "supabaseUrl": sb_url,
+                "supabaseAnonKey": sb_key,
+            }).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Cache-Control", "no-store")

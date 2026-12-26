@@ -2,13 +2,13 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include <esp_heap_caps.h>
+#include <esp_system.h>
 #define LGFX_USE_V1
 #include <LovyanGFX.hpp>
 #include "config.h"
 #include "fb.h"
 #include "eyes.h"
 #include "vinyl.h"
-#include "map_view.h"
 #include "ble_link.h"
 
 // ---------------- display ----------------
@@ -56,12 +56,11 @@ static LGFX_Sprite canvas(&tft);
 static FrameBuf fb;
 
 // ---------------- app state ----------------
-enum Mode : uint8_t { M_IDLE = 0, M_VINYL = 1, M_MAP = 2 };
+enum Mode : uint8_t { M_IDLE = 0, M_VINYL = 1, M_PAIR = 2 };
 enum Phase : uint8_t { P_NONE, P_OUT, P_IN };
 
 static EyeEngine eyes;
 static VinylRenderer vinyl;
-static MapRenderer mapView;
 static BleLink ble;
 static Preferences prefs;
 
@@ -69,9 +68,6 @@ static CharmConfig cfg;
 static uint32_t eyeSeed = 0;
 static uint8_t* coverActive = nullptr;
 static uint8_t* ringActive = nullptr;
-static uint8_t* mapActive = nullptr;
-static uint16_t mapActiveLen = 0;
-static bool mapModeActive = false;
 static bool haveCover = false;
 
 static Mode mode = M_IDLE;
@@ -81,6 +77,159 @@ static PlaybackMsg play = {false, 242, 92, 80, false, 48, 16, 18, 0};
 
 static uint32_t cfgDirtyAt = 0;
 static uint32_t lastLog = 0;
+
+constexpr int PIN_BOOT_BTN = 9; // XIAO ESP32-C3 onboard BOOT button (active LOW after boot)
+constexpr int MAX_TRUSTED_TOKENS = 4;
+
+static bool setupDone = false;
+static bool pairingActive = false;
+static char activePairCode[7] = "000000";
+static uint8_t pairAttempts = 3;
+static uint8_t beaconFlags = 0;
+static uint16_t displayAngle = 180; // 0..359 deg (0/90/180/270 use hardware rotation; others use pushRotateZoom)
+static uint8_t trustedTokens[MAX_TRUSTED_TOKENS][8] = {};
+static uint8_t trustedCount = 0;
+static uint8_t trustedNext = 0;
+
+static void logHeap(const char* tag);
+
+static void applyDisplayAngle() {
+  if (displayAngle % 90 == 0) {
+    tft.setRotation((displayAngle / 90) % 4);
+  } else {
+    tft.setRotation(0);
+    tft.fillScreen(0);
+  }
+}
+
+static void refreshBeacon() {
+  uint8_t flags = (uint8_t)((beaconFlags & (BEACON_FLAG_LOST | BEACON_FLAG_SOS)) |
+                            (setupDone ? BEACON_FLAG_SETUP : 0));
+  ble.updateBeacon(flags);
+}
+
+static bool isTokenTrusted(const uint8_t tok[8]) {
+  for (uint8_t i = 0; i < trustedCount && i < MAX_TRUSTED_TOKENS; i++) {
+    if (memcmp(trustedTokens[i], tok, 8) == 0) return true;
+  }
+  return false;
+}
+
+static void saveTrustedToken(const uint8_t tok[8]) {
+  if (isTokenTrusted(tok)) return;
+  uint8_t slot = trustedCount < MAX_TRUSTED_TOKENS ? trustedCount++ : trustedNext;
+  if (trustedCount >= MAX_TRUSTED_TOKENS) {
+    trustedNext = (uint8_t)((slot + 1) % MAX_TRUSTED_TOKENS);
+  }
+  memcpy(trustedTokens[slot], tok, 8);
+  char key[8];
+  snprintf(key, sizeof(key), "tok%u", slot);
+  prefs.putBytes(key, tok, 8);
+  prefs.putUChar("tokN", trustedCount);
+  prefs.putUChar("tokI", trustedNext);
+}
+
+static void clearPairingState() {
+  trustedCount = 0;
+  trustedNext = 0;
+  setupDone = false;
+  memset(trustedTokens, 0, sizeof(trustedTokens));
+  prefs.putBool("setup", false);
+  prefs.putUChar("tokN", 0);
+  prefs.putUChar("tokI", 0);
+  for (int i = 0; i < MAX_TRUSTED_TOKENS; i++) {
+    char key[8];
+    snprintf(key, sizeof(key), "tok%d", i);
+    prefs.remove(key);
+  }
+  ble.publishInfo(false);
+  refreshBeacon();
+}
+
+static void generatePairCode() {
+  uint32_t v = esp_random() % 1000000u;
+  snprintf(activePairCode, sizeof(activePairCode), "%06u", (unsigned)v);
+  pairAttempts = 3;
+}
+
+static void pollTestInputs(uint32_t now) {
+  // 1) Onboard BOOT button (GPIO9, active LOW):
+  //    short press = wake/poke, hold 3.5s = clear pairing & reset first setup
+  static bool lastRaw = true;
+  static bool stablePressed = false;
+  static uint32_t changedAt = 0;
+  static uint32_t pressedAt = 0;
+  static bool longFired = false;
+
+  bool rawPressed = (digitalRead(PIN_BOOT_BTN) == LOW);
+  if (rawPressed != lastRaw) {
+    lastRaw = rawPressed;
+    changedAt = now;
+  } else if ((now - changedAt) > 35 && rawPressed != stablePressed) {
+    stablePressed = rawPressed;
+    if (stablePressed) {
+      pressedAt = now;
+      longFired = false;
+    } else if (!longFired) {
+      eyes.poke();
+      eyes.react(R_WAKE);
+      Serial.println("btn: wake");
+    }
+  }
+  if (stablePressed && !longFired && (now - pressedAt) > 3500) {
+    longFired = true;
+    clearPairingState();
+    ble.setAuthed(false);
+    pairingActive = false;
+    eyes.startWaitingForSetup();
+    Serial.println("btn: pairing reset");
+  }
+
+  // 2) USB Serial commands from laptop / Dev Studio Serial Viewer (115200 baud)
+  while (Serial.available() > 0) {
+    int ch = Serial.read();
+    if (ch == '\r' || ch == '\n' || ch == ' ') continue;
+    if (ch == 'p' || ch == 'P') {
+      pairingActive = !pairingActive;
+      if (pairingActive) generatePairCode();
+      Serial.printf("pair preview -> %s (%s)\n", pairingActive ? "ON" : "OFF", activePairCode);
+    } else if (ch == 'w' || ch == 'W') {
+      eyes.startIntroWakeup();
+      Serial.println("intro wakeup");
+    } else if (ch == 'r' || ch == 'R') {
+      clearPairingState();
+      ble.setAuthed(false);
+      pairingActive = false;
+      eyes.startWaitingForSetup();
+      Serial.println("pairing reset");
+    } else if (ch == 'b' || ch == 'B') {
+      beaconFlags ^= BEACON_FLAG_LOST;
+      refreshBeacon();
+      Serial.printf("beacon lost -> %s\n", (beaconFlags & BEACON_FLAG_LOST) ? "ON" : "OFF");
+    } else if (ch == 'o' || ch == 'O') {
+      displayAngle = (uint16_t)((((displayAngle / 90) + 1) % 4) * 90);
+      prefs.putUShort("ang", displayAngle);
+      applyDisplayAngle();
+      Serial.printf("display angle -> %u deg\n", (unsigned)displayAngle);
+    } else if (ch == 'a' || ch == 'A') {
+      Serial.setTimeout(30);
+      long deg = Serial.parseInt();
+      displayAngle = (uint16_t)(((deg % 360) + 360) % 360);
+      prefs.putUShort("ang", displayAngle);
+      applyDisplayAngle();
+      Serial.printf("display angle -> %u deg\n", (unsigned)displayAngle);
+    } else if (ch == 'h' || ch == '?') {
+      uint8_t id[6];
+      ble.getCharmId(id);
+      Serial.printf("cmds: p=pair preview, w=wakeup, r=reset pair, b=toggle lost beacon, o=rotate 90, a<deg>=custom angle, h=help\n");
+      Serial.printf("state: setup=%d conn=%d auth=%d mode=%u angle=%u beacon=0x%02X id=%02X:%02X:%02X:%02X:%02X:%02X\n",
+                    setupDone ? 1 : 0, ble.connected() ? 1 : 0, ble.authed() ? 1 : 0,
+                    (unsigned)mode, (unsigned)displayAngle, (unsigned)beaconFlags,
+                    id[0], id[1], id[2], id[3], id[4], id[5]);
+      logHeap("info");
+    }
+  }
+}
 
 static const uint32_t PLAYBACK_TIMEOUT_MS = 45000;
 static const uint32_t FRAME_MS_ACTIVE = 33;
@@ -103,6 +252,18 @@ static void loadConfig() {
     rollDesign(eyeSeed, cfg);
     prefs.putBytes("cfg", &cfg, sizeof(cfg));
   }
+  setupDone = prefs.getBool("setup", false);
+  displayAngle = prefs.getUShort("ang", 180) % 360;
+  trustedCount = prefs.getUChar("tokN", 0);
+  if (trustedCount > MAX_TRUSTED_TOKENS) trustedCount = MAX_TRUSTED_TOKENS;
+  trustedNext = prefs.getUChar("tokI", 0) % MAX_TRUSTED_TOKENS;
+  for (uint8_t i = 0; i < trustedCount; i++) {
+    char key[8];
+    snprintf(key, sizeof(key), "tok%u", i);
+    if (prefs.getBytesLength(key) == 8) {
+      prefs.getBytes(key, trustedTokens[i], 8);
+    }
+  }
 }
 
 static void saveConfigIfDue(uint32_t now) {
@@ -115,7 +276,6 @@ static void saveConfigIfDue(uint32_t now) {
 static void applyConfig() {
   eyes.setConfig(cfg);
   vinyl.setSpin(cfg.spin * 2.0f);
-  mapView.setFallbackPin(cfg.body[0], cfg.body[1], cfg.body[2]);
   ble.publishConfig(cfg);
 }
 
@@ -137,10 +297,11 @@ static void logHeap(const char* tag) {
 void setup() {
   Serial.begin(115200);
   Serial.setTxTimeoutMs(0);      // never block when no USB host is listening
+  Serial.printf("\n[boot] reset_reason=%d\n", (int)esp_reset_reason());
   loadConfig();
 
   tft.init();
-  tft.setRotation(0);
+  applyDisplayAngle();
   tft.fillScreen(0);
 
   canvas.setColorDepth(16);
@@ -148,44 +309,145 @@ void setup() {
     Serial.println("framebuffer alloc failed");
     for (;;) delay(1000);
   }
+  canvas.setPivot((float)CX, (float)CY);
   fb.px = (uint16_t*)canvas.getBuffer();
   fb.swapped = detectSwapped();
 
   // All large buffers are allocated once, here, BEFORE the BLE stack grabs its heap.
   coverActive = (uint8_t*)heap_caps_malloc(COVER_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   ringActive = (uint8_t*)heap_caps_calloc(1, RING_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-  mapActive = (uint8_t*)heap_caps_calloc(1, MAP_MAX_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-  if (!coverActive || !ringActive || !mapActive || !vinyl.begin(&fb)) {
+  if (!coverActive || !ringActive || !vinyl.begin(&fb)) {
     Serial.println("buffer alloc failed");
     for (;;) delay(1000);
   }
-  mapView.begin(&fb);
   memset(coverActive, 0, COVER_BYTES);
   logHeap("pre-ble");
 
   if (!ble.begin(cfg)) { Serial.println("ble init failed"); for (;;) delay(1000); }
+  ble.publishInfo(setupDone);
+  refreshBeacon();
   logHeap("post-ble");
 
+  pinMode(PIN_BOOT_BTN, INPUT_PULLUP);
   eyes.begin(&fb, cfg, millis(), eyeSeed);
   applyConfig();
-  Serial.printf("charm ready, seed 0x%08X, fb %s\n", eyeSeed, fb.swapped ? "swapped" : "native");
+  if (!setupDone) {
+    eyes.startWaitingForSetup();
+  }
+  uint8_t id[6];
+  ble.getCharmId(id);
+  Serial.printf("charm ready, seed 0x%08X, fb %s, angle=%u, setup=%d, id=%02X:%02X:%02X:%02X:%02X:%02X\n",
+                eyeSeed, fb.swapped ? "swapped" : "native", (unsigned)displayAngle, setupDone ? 1 : 0,
+                id[0], id[1], id[2], id[3], id[4], id[5]);
+  Serial.println("cmds: p=pair preview, w=wakeup, r=reset pair, b=toggle lost beacon, o=rotate 90, a<deg>=custom angle, h=help");
 }
 
 static bool wantVinyl(uint32_t now) {
-  return ble.connected() && play.playing && (now - play.atMs) < PLAYBACK_TIMEOUT_MS;
+  return ble.connected() && ble.authed() && play.playing && (now - play.atMs) < PLAYBACK_TIMEOUT_MS;
+}
+
+static void renderPairScreen(uint32_t now) {
+  fb.clear();
+  uint16_t accent = fb.rgb(cfg.body[0], cfg.body[1], cfg.body[2]);
+  uint16_t bg = fb.rgb(6, 7, 10);
+  uint16_t rim = fb.blend565(accent, bg, 0.45f);
+  fb.drawCircleOutline(CX, CY, 114, rim);
+  fb.drawCircleOutline(CX, CY, 113, rim);
+
+  fb.drawText(CX, 54, "PAIR", rim, 2);
+  char spaced[8] = {
+    activePairCode[0], activePairCode[1], activePairCode[2], ' ',
+    activePairCode[3], activePairCode[4], activePairCode[5], '\0'
+  };
+  fb.drawText(CX, 106, spaced, fb.rgb(255, 255, 255), 4);
+
+  float pulse = 0.5f + 0.5f * sinf(now * 0.006f);
+  uint16_t dotCol = fb.blend565(bg, accent, 0.35f + 0.65f * pulse);
+  fb.disc(CX, 166, 4, dotCol);
 }
 
 static void handleEvents(uint32_t now) {
   uint32_t ev = ble.takeEvents();
   if (!ev) return;
 
-  if (ev & EV_CONNECT) eyes.react(R_CONNECT);
-  if (ev & EV_DISCONNECT) { play.playing = false; eyes.react(R_DISCONNECT); }
+  if (ev & EV_CONNECT) {
+    Serial.println("ble: connected");
+  }
+  if (ev & EV_DISCONNECT) {
+    play.playing = false;
+    pairingActive = false;
+    if (setupDone) eyes.react(R_DISCONNECT);
+    Serial.println("ble: disconnected");
+  }
+  if (ev & EV_PAIR_AUTH) {
+    uint8_t tok[8];
+    ble.getPairAuth(tok);
+    if (isTokenTrusted(tok)) {
+      ble.setAuthed(true);
+      pairingActive = false;
+      ble.notify(ST_PAIR_OK, setupDone ? 1 : 0);
+      if (setupDone) eyes.react(R_CONNECT);
+      Serial.println("pair: trusted device authed");
+    } else {
+      generatePairCode();
+      pairingActive = true;
+      ble.notify(ST_PAIR_REQ);
+      Serial.printf("pair: code required -> %s\n", activePairCode);
+    }
+  }
+  if (ev & EV_PAIR_CODE) {
+    char code[7];
+    uint8_t tok[8];
+    ble.getPairCode(code, tok);
+    if (strcmp(code, activePairCode) == 0) {
+      saveTrustedToken(tok);
+      ble.setAuthed(true);
+      pairingActive = false;
+      ble.notify(ST_PAIR_OK, setupDone ? 1 : 0);
+      if (setupDone) eyes.react(R_CONNECT);
+      Serial.println("pair: code accepted & device trusted");
+    } else {
+      if (pairAttempts > 1) {
+        pairAttempts--;
+      } else {
+        generatePairCode();
+        Serial.printf("pair: regenerated code -> %s\n", activePairCode);
+      }
+      ble.notify(ST_PAIR_BAD, pairAttempts);
+      Serial.printf("pair: bad code (%u left)\n", (unsigned)pairAttempts);
+    }
+  }
+  if (ev & EV_FIRST_SETUP_DONE) {
+    setupDone = true;
+    prefs.putBool("setup", true);
+    ble.publishInfo(true);
+    refreshBeacon();
+    eyes.startIntroWakeup();
+    Serial.println("pair: first setup complete -> intro wakeup");
+  }
+  if (ev & EV_PAIR_RESET) {
+    clearPairingState();
+    ble.setAuthed(false);
+    pairingActive = false;
+    eyes.startWaitingForSetup();
+    Serial.println("pair: reset via BLE");
+  }
+  if (ev & EV_BEACON_FLAGS) {
+    beaconFlags = ble.getBeaconFlags();
+    refreshBeacon();
+    Serial.printf("beacon: flags=0x%02X\n", (unsigned)beaconFlags);
+  }
+  if (ev & EV_ROTATION) {
+    displayAngle = ble.getRotationDeg() % 360;
+    prefs.putUShort("ang", displayAngle);
+    applyDisplayAngle();
+    Serial.printf("display angle -> %u deg\n", (unsigned)displayAngle);
+  }
   if (ev & EV_CONFIG) {
     cfg = ble.getConfig();
     applyConfig();
     cfgDirtyAt = now ? now : 1;
-    eyes.poke();
+    if (setupDone) eyes.poke();
   }
   if (ev & EV_RESET) {
     cfg = defaultConfig(); applyConfig(); cfgDirtyAt = now ? now : 1;
@@ -222,18 +484,10 @@ static void handleEvents(uint32_t now) {
   if (ev & EV_RING) {
     if (ble.finishRing(ringActive)) vinyl.setRing(ringActive);
   }
-  if (ev & EV_MAP_MODE) {
-    uint8_t tod = 2;
-    ble.getMapMode(mapModeActive, tod);
-    mapView.setTimeOfDay(tod);
-  }
-  if (ev & EV_MAP_DATA) {
-    if (ble.finishMap(mapActive, mapActiveLen)) mapView.setMapData(mapActive, mapActiveLen);
-  }
 }
 
 static void updateMode(uint32_t now, float dt) {
-  const Mode target = wantVinyl(now) ? M_VINYL : (mapModeActive ? M_MAP : M_IDLE);
+  const Mode target = pairingActive ? M_PAIR : (wantVinyl(now) ? M_VINYL : M_IDLE);
   if (phase == P_NONE) {
     if (mode != target) phase = P_OUT;
   }
@@ -244,7 +498,7 @@ static void updateMode(uint32_t now, float dt) {
       mode = target;
       phase = P_IN;
       ble.notify(ST_MODE, mode);
-      Serial.printf("mode -> %s\n", mode == M_VINYL ? "vinyl" : (mode == M_MAP ? "map" : "idle"));
+      Serial.printf("mode -> %s\n", mode == M_VINYL ? "vinyl" : (mode == M_PAIR ? "pair" : "idle"));
     }
   } else if (phase == P_IN) {
     reveal += dt / 0.35f;
@@ -261,17 +515,19 @@ void loop() {
 
   ble.service();
   handleEvents(t0);
+  pollTestInputs(t0);
   saveConfigIfDue(t0);
   updateMode(t0, dt);
 
   if (mode == M_VINYL) { vinyl.update(dt); vinyl.render(); }
-  else if (mode == M_MAP) { mapView.update(dt); mapView.render(); }
+  else if (mode == M_PAIR) { renderPairScreen(t0); }
   else { eyes.update(t0, dt); eyes.render(); }
   if (reveal < 1.0f) {
     float e = reveal * reveal * (3 - 2 * reveal);
     fb.maskOutside((int)(e * 121));
   }
-  canvas.pushSprite(0, 0);
+  if (displayAngle % 90 == 0) canvas.pushSprite(0, 0);
+  else canvas.pushRotateZoom((float)CX, (float)CY, (float)displayAngle, 1.0f, 1.0f);
 
   if (t0 - lastLog > 30000) { lastLog = t0; logHeap("tick"); }
 

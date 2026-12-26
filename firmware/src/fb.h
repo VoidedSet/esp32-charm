@@ -86,8 +86,8 @@ struct FrameBuf {
     }
   }
 
-  // Compact 5x7 matrix glyph (supports A-Z and 0-9 for Matrix rain FX)
-  void drawMatrixChar(int x, int y, char ch, uint16_t c) {
+  // Compact 5x7 matrix glyph (supports A-Z and 0-9) with optional integer scaling
+  void drawMatrixChar(int x, int y, char ch, uint16_t c, int scale = 1) {
     static const uint8_t GLYPHS[36][5] = {
       {0x7E,0x11,0x11,0x11,0x7E}, {0x7F,0x49,0x49,0x49,0x36}, {0x3E,0x41,0x41,0x41,0x22}, // A B C
       {0x7F,0x41,0x41,0x22,0x1C}, {0x7F,0x49,0x49,0x49,0x41}, {0x7F,0x09,0x09,0x09,0x01}, // D E F
@@ -105,13 +105,31 @@ struct FrameBuf {
     };
     int idx = -1;
     if (ch >= 'A' && ch <= 'Z') idx = ch - 'A';
+    else if (ch >= 'a' && ch <= 'z') idx = ch - 'a';
     else if (ch >= '0' && ch <= '9') idx = 26 + (ch - '0');
     if (idx < 0) return;
+    if (scale < 1) scale = 1;
     for (int col = 0; col < 5; col++) {
       uint8_t bits = GLYPHS[idx][col];
       for (int row = 0; row < 7; row++) {
-        if (bits & (1 << row)) put(x + col, y + row, c);
+        if (bits & (1 << row)) {
+          if (scale == 1) put(x + col, y + row, c);
+          else fillRect(x + col * scale, y + row * scale, scale, scale, c);
+        }
       }
+    }
+  }
+
+  // Draw an uppercase/digit/space string horizontally centered at (cx, y)
+  void drawText(int cx, int y, const char* s, uint16_t c, int scale = 1) {
+    if (!s || !*s) return;
+    if (scale < 1) scale = 1;
+    int len = (int)strlen(s);
+    int step = 6 * scale;
+    int totalW = len * step - scale;
+    int x0 = cx - totalW / 2;
+    for (int i = 0; i < len; i++) {
+      if (s[i] != ' ') drawMatrixChar(x0 + i * step, y, s[i], c, scale);
     }
   }
 

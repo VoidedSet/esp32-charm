@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  COVER_BYTES, RING_BYTES, OP, PKT,
+  COVER_BYTES, RING_BYTES, OP, PKT, BEACON_FLAG,
   fletcher16, defaultConfig, encodeConfig, decodeConfig,
-  ctlPlayback, ctlPose, ctlFx, ctlCommit, dataPacket, packets,
+  ctlPlayback, ctlPose, ctlFx, ctlCommit, ctlPairAuth, ctlPairCode, ctlBeaconFlags, ctlRotation, decodeBeacon,
+  dataPacket, packets,
 } from '../protocol.js';
 
 test('fletcher16 matches known vectors and full-size buffers', () => {
@@ -78,4 +79,28 @@ test('control and data packets encode little-endian fields and chunk boundaries'
     reassembled.set(c.subarray(3), off);
   }
   assert.deepEqual(reassembled, blob);
+});
+
+test('pairing control packets and crowdsourcing beacon codec', () => {
+  const tok = Uint8Array.of(1, 2, 3, 4, 5, 6, 7, 8);
+  assert.deepEqual([...ctlPairAuth(tok)], [OP.PAIR_AUTH, 1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual([...ctlPairCode('482 910', tok)], [
+    OP.PAIR_CODE, 0x34, 0x38, 0x32, 0x39, 0x31, 0x30, 1, 2, 3, 4, 5, 6, 7, 8,
+  ]);
+  assert.deepEqual([...ctlBeaconFlags(BEACON_FLAG.LOST | BEACON_FLAG.SOS)], [OP.BEACON_FLAGS, 3]);
+  assert.deepEqual([...ctlRotation(225)], [OP.ROTATION, 225, 0]);
+
+  const payload = Uint8Array.of(0x43, 0x48, 1, BEACON_FLAG.LOST | BEACON_FLAG.SETUP, 0xac, 0x27, 0x6e, 0x81, 0xe7, 0x44);
+  const parsed = decodeBeacon(payload);
+  assert.deepEqual(parsed, {
+    version: 1,
+    flags: 5,
+    lost: true,
+    sos: false,
+    setupDone: true,
+    charmIdHex: 'ac:27:6e:81:e7:44',
+  });
+  const full = Uint8Array.of(0xff, 0xff, ...payload);
+  assert.deepEqual(decodeBeacon(full), parsed);
+  assert.equal(decodeBeacon(Uint8Array.of(0x00, 0x00)), null);
 });

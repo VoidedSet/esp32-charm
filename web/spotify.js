@@ -82,7 +82,12 @@ export class SpotifyBridge {
 
     const verifier = localStorage.getItem(LS_PREFIX + 'verifier');
     const redirectUri = localStorage.getItem(LS_PREFIX + 'redirect') || (url.origin + url.pathname);
-    if (!verifier || !this.clientId) throw new Error('Missing PKCE verifier or Client ID');
+    if (!verifier || !this.clientId) {
+      url.searchParams.delete('code');
+      url.searchParams.delete('state');
+      history.replaceState({}, '', url.pathname + url.search);
+      throw new Error(`Origin mismatch: open ${url.origin}${url.pathname}?dev=1 before clicking Connect Spotify.`);
+    }
 
     const body = new URLSearchParams({
       grant_type: 'authorization_code',
@@ -96,7 +101,10 @@ export class SpotifyBridge {
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body,
     });
-    if (!res.ok) throw new Error(`Spotify token exchange failed (${res.status})`);
+    if (!res.ok) {
+      const detail = await res.text().catch(() => '');
+      throw new Error(`Spotify token exchange failed (${res.status}) ${detail}`.trim());
+    }
     this.setTokens(await res.json());
     localStorage.removeItem(LS_PREFIX + 'verifier');
 
@@ -121,8 +129,9 @@ export class SpotifyBridge {
       body,
     });
     if (!res.ok) {
+      const detail = await res.text().catch(() => '');
       this.logout();
-      throw new Error(`Spotify token refresh failed (${res.status})`);
+      throw new Error(`Spotify token refresh failed (${res.status}) ${detail}`.trim());
     }
     this.setTokens(await res.json());
     return this.accessToken;
@@ -168,7 +177,10 @@ export class SpotifyBridge {
       if (this.onStatus) this.onStatus('Nothing playing on Spotify');
       return null;
     }
-    if (!res.ok) throw new Error(`Spotify API ${res.status}`);
+    if (!res.ok) {
+      const detail = await res.text().catch(() => '');
+      throw new Error(`Spotify API ${res.status}${detail ? ': ' + detail : ''}`);
+    }
 
     const data = await res.json();
     const item = data.item;
