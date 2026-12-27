@@ -16,6 +16,7 @@ enum : uint32_t {
   EV_CLEAR_COVER = 1 << 8, EV_RESET = 1 << 9, EV_FX = 1 << 10, EV_REROLL = 1 << 11,
   EV_PAIR_AUTH = 1 << 12, EV_PAIR_CODE = 1 << 13, EV_PAIR_RESET = 1 << 14,
   EV_FIRST_SETUP_DONE = 1 << 15, EV_BEACON_FLAGS = 1 << 16, EV_ROTATION = 1 << 17,
+  EV_MAP_MODE = 1 << 18, EV_MAP = 1 << 19,
 };
 
 // BLE peripheral. Callbacks run in the NimBLE host task: they only copy bytes into
@@ -26,7 +27,7 @@ class BleLink {
   void service();                               // main loop: restarts advertising
   bool connected() const { return connected_; }
   bool authed() const { return authed_; }
-  void setAuthed(bool ok) { authed_ = ok; }
+  void setAuthed(bool ok);
 
   uint32_t takeEvents();                        // atomically fetch+clear event bits
   CharmConfig getConfig();
@@ -42,6 +43,8 @@ class BleLink {
   // swapWords: byte-swap each 16-bit word in the staged cover before activating.
   bool finishCover(uint8_t*& active, bool swapWords);
   bool finishRing(uint8_t*& active);
+  bool finishMap(const uint8_t*& active);
+  void getMapMode(bool& enabled, uint8_t& timeOfDay);
 
   void publishConfig(const CharmConfig& cfg);
   void publishInfo(bool setupDone);
@@ -60,6 +63,10 @@ class BleLink {
   uint8_t* ringStage = nullptr;
 
  private:
+  void installBeacon();
+  bool loadIdentity();
+  bool setupDone_ = false;
+  uint8_t claimSecret_[16] = {};
   void raise(uint32_t ev);
   volatile bool connected_ = false;
   volatile bool authed_ = false;
@@ -69,6 +76,7 @@ class BleLink {
   PlaybackMsg play_ = {false, 255, 176, 0, false, 40, 24, 18, 0};
   uint8_t poseId_ = 0, poseHold_ = 0, fxId_ = 0;
   uint8_t pairToken_[8] = {};
+  uint8_t codeToken_[8] = {};
   char pairCode_[7] = {};
   uint8_t beaconFlags_ = 0;
   uint16_t rotDeg_ = 180;
@@ -79,4 +87,11 @@ class BleLink {
   uint32_t coverCount_ = 0, ringCount_ = 0;
   bool coverOverflow_ = false, ringOverflow_ = false;
   uint16_t coverLen_ = 0, coverSum_ = 0, ringLen_ = 0, ringSum_ = 0;
+  // Bounded static storage: no heap allocation during transfers or rendering.
+  uint8_t mapBuffers_[2][MAP_MAX_BYTES] = {};
+  uint8_t mapStage_ = 0;
+  volatile bool mapRx_ = false, mapPending_ = false;
+  bool mapOverflow_ = false, mapEnabled_ = false;
+  uint8_t mapTime_ = 0;
+  uint16_t mapCount_ = 0, mapLen_ = 0, mapSum_ = 0;
 };

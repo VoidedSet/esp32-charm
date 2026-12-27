@@ -37,7 +37,15 @@ class CharmForegroundService : Service() {
                 .build()
         }
         startForeground(NOTIF_ID, notif)
-        return START_STICKY
+        // A queued start can arrive just after a disconnect. A restarted process
+        // also has no live GATT session and must never claim it is connected.
+        if (!CharmBleManager.get(this).isConnected) stopSelf(startId)
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

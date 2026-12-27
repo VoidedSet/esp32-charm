@@ -1,7 +1,10 @@
 #include "ble_link.h"
 #include <NimBLEDevice.h>
 #include <esp_heap_caps.h>
-#include <esp_mac.h>
+#include <esp_system.h>
+#include <Preferences.h>
+#include <mbedtls/sha256.h>
+#include "vector_map.h"
 #include <string>
 
 #define UUID_BASE_SUFFIX "-5b1e-4f6a-9d2c-1a8e0c4b7f00"
@@ -38,18 +41,39 @@ class DataCb : public NimBLECharacteristicCallbacks {
 SrvCb srvCb; CfgCb cfgCb; CtlCb ctlCb; DataCb dataCb;
 }  // namespace
 
+bool BleLink::loadIdentity() {
+  // Kept separately from the resettable list of trusted clients.
+  Preferences identity;
+  if (!identity.begin("charm-id", false)) return false;
+  size_t n;
+  if (identity.isKey("claim")) {
+    n = identity.getBytes("claim", claimSecret_, sizeof(claimSecret_));
+  } else {
+    esp_fill_random(claimSecret_, sizeof(claimSecret_));
+    n = identity.putBytes("claim", claimSecret_, sizeof(claimSecret_));
+  }
+  identity.end();
+  if (n != sizeof(claimSecret_)) return false;
+  uint8_t digest[32];
+  if (mbedtls_sha256_ret(claimSecret_, sizeof(claimSecret_), digest, 0) != 0) return false;
+  memcpy(charmId_, digest, sizeof(charmId_));
+  return true;
+}
+
 bool BleLink::begin(const CharmConfig& cfg) {
   g_link = this;
   cfg_ = cfg;
   coverStage = (uint8_t*)heap_caps_malloc(COVER_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   ringStage = (uint8_t*)heap_caps_malloc(RING_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   if (!coverStage || !ringStage) return false;
-  esp_efuse_mac_get_default(charmId_);
 
   NimBLEDevice::init("Charm");
+  if (!loadIdentity()) return false; // Generate only once the radio supplies entropy.
   NimBLEDevice::setMTU(247);
   NimBLEDevice::setPower(ESP_PWR_LVL_P3);
   g_server = NimBLEDevice::createServer();
+  // service() installs the latest beacon flags before restarting advertising.
+  g_server->advertiseOnDisconnect(false);
   g_server->setCallbacks(&srvCb);
   NimBLEService* svc = g_server->createService(UUID_SERVICE);
 
@@ -71,16 +95,16 @@ bool BleLink::begin(const CharmConfig& cfg) {
   publishInfo(false);
 
   svc->start();
-  updateBeacon(beaconFlags_);
-  NimBLEDevice::startAdvertising();
+  // setup() supplies the persisted setup flag before the first service().
   return true;
 }
 
 void BleLink::service() {
   if (needAdvertise_ && !connected_) {
-    needAdvertise_ = false;
-    updateBeacon(beaconFlags_);
-    NimBLEDevice::startAdvertising();
+    auto* adv = NimBLEDevice::getAdvertising();
+    if (!adv || (adv->isAdvertising() && !adv->stop())) return;
+    installBeacon();
+    needAdvertise_ = !adv->start();
   }
 }
 
@@ -101,7 +125,7 @@ void BleLink::getPairAuth(uint8_t outToken[8]) { portENTER_CRITICAL(&g_mux); mem
 void BleLink::getPairCode(char outCode[7], uint8_t outToken[8]) {
   portENTER_CRITICAL(&g_mux);
   memcpy(outCode, pairCode_, 7);
-  memcpy(outToken, pairToken_, 8);
+  memcpy(outToken, codeToken_, 8);
   portEXIT_CRITICAL(&g_mux);
 }
 uint8_t BleLink::getBeaconFlags() { portENTER_CRITICAL(&g_mux); uint8_t f = beaconFlags_; portEXIT_CRITICAL(&g_mux); return f; }
@@ -111,14 +135,26 @@ void BleLink::publishConfig(const CharmConfig& c) {
   if (chCfg) chCfg->setValue((const uint8_t*)&c, sizeof(c));
 }
 
+void BleLink::setAuthed(bool ok) {
+  authed_ = ok && connected_;
+  if (!authed_) mapRx_ = mapPending_ = false;
+  publishInfo(setupDone_);
+}
+
 void BleLink::publishInfo(bool setupDone) {
+  setupDone_ = setupDone;
   if (!chInfo) return;
-  const uint8_t info[8] = {
+  uint8_t info[30] = {
     PROTO_VER, FW_VER_MAJOR, FW_VER_MINOR, COVER_SIZE,
     (uint8_t)(RING_W & 0xFF), (uint8_t)(RING_W >> 8), RING_H,
-    (uint8_t)((setupDone ? 0x01 : 0x00) | 0x02) // bit0=setupDone, bit1=pairingEnabled
+    (uint8_t)((setupDone ? 0x01 : 0x00) | 0x02 | 0x04), // setup, pairing, vector maps
+    // Optional v1 extension, same byte order as the manufacturer data.
+    charmId_[0], charmId_[1], charmId_[2], charmId_[3], charmId_[4], charmId_[5]
   };
-  chInfo->setValue(info, sizeof(info));
+  // NimBLE serves long reads via ATT Read Blob on small MTUs.
+  const bool claimed = connected_ && authed_;
+  if (claimed) memcpy(info + 14, claimSecret_, sizeof(claimSecret_));
+  chInfo->setValue(info, claimed ? sizeof(info) : 14);
 }
 
 void BleLink::getCharmId(uint8_t out[6]) const {
@@ -127,9 +163,14 @@ void BleLink::getCharmId(uint8_t out[6]) const {
 
 void BleLink::updateBeacon(uint8_t flags) {
   beaconFlags_ = flags;
+  needAdvertise_ = true;
+}
+
+void BleLink::installBeacon() {
   NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
   if (!adv) return;
 
+  // 21 bytes each: flags + UUID in ADV, name + manufacturer data in SCAN_RSP.
   NimBLEAdvertisementData advData;
   advData.setFlags(0x06);
   advData.setCompleteServices(NimBLEUUID(UUID_SERVICE));
@@ -161,14 +202,18 @@ void BleLink::onConnect(uint16_t) {
   coverRx_ = ringRx_ = coverPending_ = ringPending_ = false;
   events_ |= EV_CONNECT;
   portEXIT_CRITICAL(&g_mux);
+  publishInfo(setupDone_);
 }
 
 void BleLink::onDisconnect() {
   portENTER_CRITICAL(&g_mux);
   connected_ = false; authed_ = false; needAdvertise_ = true;
+  events_ &= ~(EV_PAIR_AUTH | EV_PAIR_CODE | EV_MAP_MODE | EV_MAP);
+  mapRx_ = mapPending_ = false;
   coverRx_ = ringRx_ = coverPending_ = ringPending_ = false;
   events_ |= EV_DISCONNECT;
   portEXIT_CRITICAL(&g_mux);
+  publishInfo(setupDone_);
 }
 
 void BleLink::onConfigWrite(const uint8_t* d, size_t n) {
@@ -199,7 +244,7 @@ void BleLink::onControlWrite(const uint8_t* d, size_t n) {
         pairCode_[i] = (ch <= 9) ? (char)('0' + ch) : (char)ch;
       }
       pairCode_[6] = '\0';
-      memcpy(pairToken_, d + 7, 8);
+      memcpy(codeToken_, d + 7, 8);
       events_ |= EV_PAIR_CODE;
       portEXIT_CRITICAL(&g_mux);
     }
@@ -232,6 +277,25 @@ void BleLink::onControlWrite(const uint8_t* d, size_t n) {
       }
       break;
     case OP_WAKE: raise(EV_WAKE); break;
+    case OP_MAP_MODE:
+      if (n == 3 && d[1] <= 1 && d[2] <= 2) {
+        portENTER_CRITICAL(&g_mux);
+        mapEnabled_ = d[1];
+        mapTime_ = d[2];
+        events_ |= EV_MAP_MODE;
+        portEXIT_CRITICAL(&g_mux);
+      }
+      break;
+    case OP_MAP_BEGIN:
+      if (!mapPending_) { mapCount_ = 0; mapOverflow_ = false; mapRx_ = true; }
+      break;
+    case OP_MAP_COMMIT:
+      if (mapRx_) {
+        mapLen_ = n == 5 ? d[1] | (d[2] << 8) : 0;
+        mapSum_ = n == 5 ? d[3] | (d[4] << 8) : 0;
+        mapRx_ = false; mapPending_ = true; raise(EV_MAP);
+      }
+      break;
     case OP_FX:
       if (n >= 2) {
         portENTER_CRITICAL(&g_mux);
@@ -295,7 +359,32 @@ void BleLink::onDataWrite(const uint8_t* d, size_t n) {
     if (off != ringCount_ || off + len > (uint32_t)RING_BYTES) { ringOverflow_ = true; return; }
     memcpy(ringStage + off, d + 3, len);
     ringCount_ += len;
+  } else if (type == PKT_MAP && mapRx_ && !mapPending_) {
+    if (off != mapCount_ || off + len > MAP_MAX_BYTES) { mapOverflow_ = true; return; }
+    memcpy(mapBuffers_[mapStage_] + off, d + 3, len);
+    mapCount_ += len;
   }
+}
+
+void BleLink::getMapMode(bool& enabled, uint8_t& timeOfDay) {
+  portENTER_CRITICAL(&g_mux);
+  enabled = mapEnabled_;
+  timeOfDay = mapTime_;
+  portEXIT_CRITICAL(&g_mux);
+}
+
+bool BleLink::finishMap(const uint8_t*& active) {
+  if (!mapPending_) return false;
+  const uint8_t* data = mapBuffers_[mapStage_];
+  bool ok = mapLen_ == mapCount_ && !mapOverflow_ && validMap(data, mapCount_) &&
+            fletcher16(data, mapCount_) == mapSum_;
+  if (ok) {
+    active = data;
+    mapStage_ ^= 1;
+  }
+  mapPending_ = false;
+  notify(ok ? ST_MAP_OK : ST_MAP_BAD);
+  return ok;
 }
 
 bool BleLink::finishCover(uint8_t*& active, bool swapWords) {

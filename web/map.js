@@ -1,4 +1,4 @@
-// Real CartoDB Voyager No-Labels (@2x) dark-graded tiles, IP/OSM location helpers, and ESP32 BLE vector codec.
+// OpenStreetMap tiles, location helpers, and ESP32 BLE vector codec.
 import { MAP_MAX_BYTES } from './protocol.js';
 
 export const TIME_MODES = ['day', 'evening', 'night'];
@@ -62,79 +62,49 @@ export async function fetchIpLocation() {
   }
 }
 
-// ---- Real Seamless Raster Tiles (CartoDB Voyager No-Labels @2x, dark-graded) ----
+// Tiles use the browser HTTP cache. Request only the visible viewport.
 const rasterTileCache = new Map();
-const SUBDOMAINS = ['a', 'b', 'c', 'd'];
+const TILE_CACHE_LIMIT = 160;
 
-let cartoApiKey = '';
-let envLoaded = false;
-
-try {
-  const urlKey = new URLSearchParams(window.location.search).get('cartoKey');
-  const storedKey = localStorage.getItem('charm.cartoKey');
-  if (urlKey) {
-    cartoApiKey = urlKey.trim();
-    localStorage.setItem('charm.cartoKey', cartoApiKey);
-  } else if (storedKey) {
-    cartoApiKey = storedKey.trim();
-  }
-} catch {}
-
-const envReady = (async () => {
-  try {
-    const res = await fetch('./env.json', { cache: 'no-store' });
-    if (res.ok) {
-      const data = await res.json();
-      if (data?.cartoApiKey) {
-        cartoApiKey = String(data.cartoApiKey).trim();
-        rasterTileCache.clear();
-      }
-    }
-  } catch {
-    // Ignore when hosted statically without /env.json
-  } finally {
-    envLoaded = true;
-  }
-})();
+export function rasterTileUrl(tx, ty) {
+  const wrapX = ((tx % N_TILES) + N_TILES) % N_TILES;
+  return `https://tile.openstreetmap.org/${TILE_ZOOM}/${wrapX}/${ty}.png`;
+}
 
 function getRasterTile(tx, ty) {
-  const wrapX = ((tx % N_TILES) + N_TILES) % N_TILES;
   if (ty < 0 || ty >= N_TILES) return null;
-  const key = `${wrapX},${ty}`;
-  if (rasterTileCache.has(key)) return rasterTileCache.get(key);
-
-  const entry = { tx, ty, img: new Image(), ready: false, error: false };
-  entry.img.crossOrigin = 'anonymous';
-  const sub = SUBDOMAINS[(wrapX + ty) & 3];
+  const key = `${((tx % N_TILES) + N_TILES) % N_TILES},${ty}`;
+  let entry = rasterTileCache.get(key);
+  if (entry && (!entry.error || Date.now() < entry.retryAt)) {
+    rasterTileCache.delete(key);
+    rasterTileCache.set(key, entry);
+    return entry;
+  }
+  entry = { tx, ty, img: new Image(), ready: false, error: false, retryAt: 0 };
+  entry.img.referrerPolicy = 'strict-origin-when-cross-origin';
   entry.img.onload = () => { entry.ready = true; };
-  entry.img.onerror = () => { entry.error = true; };
-  const qs = cartoApiKey ? `?key=${encodeURIComponent(cartoApiKey)}` : '';
-  entry.img.src = `https://${sub}.basemaps.cartocdn.com/rastertiles/voyager_nolabels/${TILE_ZOOM}/${wrapX}/${ty}@2x.png${qs}`;
+  entry.img.onerror = () => { entry.error = true; entry.retryAt = Date.now() + 30000; };
+  entry.img.src = rasterTileUrl(tx, ty);
   rasterTileCache.set(key, entry);
+  while (rasterTileCache.size > TILE_CACHE_LIMIT) rasterTileCache.delete(rasterTileCache.keys().next().value);
   return entry;
 }
 
-/** Prefetch visible tiles + 1-tile hidden buffer around the charm (never infinite). */
+/** Load tiles intersecting the current viewport, bounded around the pin. */
 export function prefetchBoundedTiles(charmWx, charmWy, camWx, camWy, viewW, viewH, pxPerWorld, maxTileRadius = 2) {
-  if (!envLoaded) {
-    void envReady;
-    return [];
-  }
   const cxT = Math.floor(charmWx / TILE_SIZE);
   const cyT = Math.floor(charmWy / TILE_SIZE);
-
-  const halfW = (viewW * 0.6) / Math.max(0.05, pxPerWorld);
-  const halfH = (viewH * 0.6) / Math.max(0.05, pxPerWorld);
-  const txMin = Math.max(cxT - maxTileRadius, Math.floor((camWx - halfW) / TILE_SIZE) - 1);
-  const txMax = Math.min(cxT + maxTileRadius, Math.floor((camWx + halfW) / TILE_SIZE) + 1);
-  const tyMin = Math.max(cyT - maxTileRadius, Math.floor((camWy - halfH) / TILE_SIZE) - 1);
-  const tyMax = Math.min(cyT + maxTileRadius, Math.floor((camWy + halfH) / TILE_SIZE) + 1);
-
+  const halfW = viewW * 0.5 / Math.max(0.05, pxPerWorld);
+  const halfH = viewH * 0.5 / Math.max(0.05, pxPerWorld);
+  const txMin = Math.max(cxT - maxTileRadius, Math.floor((camWx - halfW) / TILE_SIZE));
+  const txMax = Math.min(cxT + maxTileRadius, Math.floor((camWx + halfW) / TILE_SIZE));
+  const tyMin = Math.max(cyT - maxTileRadius, Math.floor((camWy - halfH) / TILE_SIZE));
+  const tyMax = Math.min(cyT + maxTileRadius, Math.floor((camWy + halfH) / TILE_SIZE));
   const tiles = [];
   for (let ty = tyMin; ty <= tyMax; ty++) {
     for (let tx = txMin; tx <= txMax; tx++) {
-      const t = getRasterTile(tx, ty);
-      if (t) tiles.push({ ...t, drawTx: tx, drawTy: ty });
+      const tile = getRasterTile(tx, ty);
+      if (tile) tiles.push({ ...tile, drawTx: tx, drawTy: ty });
     }
   }
   return tiles;
@@ -415,7 +385,7 @@ function getOrganicMask(width, height) {
   return maskCanvas;
 }
 
-/** Draw the seamless dark-graded CartoDB Voyager stage map with organic feathered borders. */
+/** Draw the seamless dark-graded OpenStreetMap stage map with organic feathered borders. */
 export function drawStageMap(ctx, width, height, state, pinRgb) {
   const tiles = state.tiles || [];
   const zoom = clamp(state.zoomProgress ?? 1, 0, 1);
@@ -434,7 +404,7 @@ export function drawStageMap(ctx, width, height, state, pinRgb) {
   ctx.fillStyle = '#0d1119';
   ctx.fillRect(0, 0, width, height);
 
-  // Bright, colorful CartoDB Voyager tiles, slightly dimmed to sit cleanly on the dark stage
+  // OpenStreetMap tiles, slightly dimmed to sit cleanly on the dark stage
   ctx.save();
   ctx.filter = 'saturate(1.5) brightness(0.90) contrast(1.0)';
   for (const tile of tiles) {

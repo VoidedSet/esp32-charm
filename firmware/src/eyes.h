@@ -52,6 +52,8 @@ class EyeEngine {
  public:
   void begin(FrameBuf* fb, const CharmConfig& cfg, uint32_t now, uint32_t seed = 0x57A2B019u);
   void setConfig(const CharmConfig& cfg);
+  // Event timestamps must advance while pairing, vinyl or maps own the screen.
+  void syncClock(uint32_t now) { now_ = now; }
   void setSeed(uint32_t seed) { eyeSeed_ = seed ? seed : 0xDEADBEEFu; }
   void pose(uint8_t id, uint32_t holdMs, uint8_t chainId = EXPR_AUTO, uint32_t chainHold = 0);
   void triggerRare(uint8_t rareIdx);
@@ -80,6 +82,7 @@ class EyeEngine {
 
   void setTarget(uint8_t idx);
   void setState(StarState s);
+  void resumeIdle(uint8_t autoExpression);
   void setupRareTarget(StarState s);
   void checkRare();
   void drawEye(float cx, float cy, bool isLeft, float headRot, float breathScale);
@@ -96,6 +99,8 @@ class EyeEngine {
   float baseGx_ = 0, baseGy_ = 0;
 
   StarState curState_ = S_IDLE;
+  bool waitingForSetup_ = false;
+  bool noddedOff_ = false;
   uint32_t now_ = 0;
   uint32_t stateMs_ = 0;
   uint32_t lastInteract_ = 0;
@@ -104,7 +109,7 @@ class EyeEngine {
   uint32_t idleSubMs_ = 0, nextGazeShift_ = 3500;
   uint32_t lastRareCheck_ = 0;
 
-  uint8_t blinkPhase_ = 0;
+  bool blinking_ = false;
   uint32_t blinkPhaseMs_ = 0;
 
   uint8_t poseId_ = EXPR_AUTO;

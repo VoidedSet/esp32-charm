@@ -51,10 +51,31 @@ jobs:
           gradle-version: '8.9'
 
       - name: Build Debug APK
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
         run: gradle -p android assembleDebug --no-daemon
 
       - name: Prepare charms.apk
         run: cp android/app/build/outputs/apk/debug/app-debug.apk charms.apk
+
+      - name: Verify packaged web assets and public configuration
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json, os, zipfile
+          with zipfile.ZipFile("charms.apk") as apk:
+              files = apk.namelist()
+              assert "assets/web/index.html" in files
+              assert not any(part.startswith(".env") for name in files for part in name.split("/"))
+              config = json.loads(apk.read("assets/web/env.json"))
+              url = os.environ["SUPABASE_URL"].strip().rstrip("/")
+              key = os.environ["SUPABASE_ANON_KEY"].strip()
+              expected = {"supabaseUrl": url, "supabaseAnonKey": key} if url and key else {}
+              assert config == expected, "Unexpected public Supabase configuration"
+          PY
 
       - name: Upload CharmCompanion-debug.apk
         uses: actions/upload-artifact@v4

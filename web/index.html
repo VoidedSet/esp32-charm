@@ -76,9 +76,20 @@
     <div class="top-actions">
       <button type="button" class="dev-link hidden" id="btnHomeLink">about</button>
       <button type="button" class="dev-link hidden" id="btnDevToggle">dev</button>
+      <button type="button" class="dev-link" id="btnAccount">sign in</button>
+      <button type="button" class="dev-link" id="btnMap">map</button>
+      <button type="button" class="dev-link" id="btnFind">find</button>
       <button type="button" class="charm-name-btn" id="btnConnect" aria-label="Connect Charm">charm</button>
     </div>
+    <output id="connectionStatus" role="status"></output>
   </header>
+  <dialog id="finder" aria-label="Find Charm">
+    <div class="chip-row">
+      <button class="btn-dev" id="btnLocate">Use phone location</button>
+      <button class="btn-dev hidden" id="btnMusic">Enable music sync</button>
+      <button class="btn-dev" id="btnCloseFind">Close</button>
+    </div>
+  </dialog>
 
   <main class="stage" id="stage">
     <div class="hero-stage" id="heroStage">
@@ -130,6 +141,8 @@
     </div>
 
     <div class="map-area-label" id="mapAreaLabel" aria-live="polite"></div>
+    <div id="mapTileStatus" class="map-tile-status hidden" role="status"></div>
+    <a id="mapAttribution" class="map-attribution hidden" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">? OpenStreetMap contributors</a>
   </main>
 
   <!-- Hidden Phone Vinyl Test Overlay (Vol+ & Vol- together on Android, or 5 taps on name) -->
@@ -303,7 +316,7 @@
 
       <section class="dev-card">
         <div class="dev-card-head">
-          <h3>BLE Crowdsourcing Beacon</h3>
+          <h3>Find nearby Charms</h3>
         </div>
         <div class="dev-stack">
           <div class="chip-row">
@@ -316,36 +329,48 @@
           </div>
           <div class="copy-row">
             <input type="text" id="txtTrackCharmId" placeholder="Track Charm ID (e.g. ac:27:6e:81:e7:44)">
-            <button type="button" class="btn-dev" id="btnTrackCharm">Track</button>
+            <button type="button" class="btn-dev" id="btnTrackCharm">Cloud lookup</button>
           </div>
-          <p class="map-bench-status" id="beaconStatus">Idle · ready to scan without pairing</p>
+          <label class="switch-row"><input type="checkbox" id="shareSightings"><span>Send my location to each nearby Charm owner during this scan</span></label>
+          <p class="map-bench-status" id="beaconStatus" role="status">Idle · ready to scan without pairing</p>
           <div class="log-box beacon-log" id="beaconLog"></div>
         </div>
       </section>
 
       <section class="dev-card">
         <div class="dev-card-head">
-          <h3>Cloud Profile &amp; Adaptive Pet (Supabase)</h3>
+          <h3>Charm account</h3>
           <div class="chip-row">
-            <button type="button" class="btn-dev" id="btnSbSync">Sync Now</button>
+            <button type="button" class="btn-dev" id="btnSbSync">Load saved settings</button>
             <button type="button" class="btn-dev hidden" id="btnSbSignOut">Sign Out</button>
           </div>
         </div>
         <div class="dev-stack">
+          <p id="sbStatus" role="status" class="map-bench-status"></p>
+          <div class="chip-row">
+            <button type="button" class="btn-dev primary hidden" id="btnLink">Link Charm</button>
+            <select class="btn-dev hidden" id="ownedCharms" aria-label="My Charms"></select>
+            <button type="button" class="btn-dev hidden" id="btnFindOwned">Last sighting</button>
+          </div>
+          <p class="map-bench-status" id="linkStatus" role="status"></p>
+          <details id="cloudSetup"><summary>Server settings</summary>
           <div class="row2">
             <label class="dev-field"><span>Supabase URL</span><input type="text" id="txtSbUrl" placeholder="https://xyz.supabase.co"></label>
             <label class="dev-field"><span>Anon Key</span><input type="password" id="txtSbKey" placeholder="eyJ..."></label>
           </div>
+          <button type="button" class="btn-dev" id="btnSbSaveCfg">Save Keys</button>
+          </details>
           <div class="row2" id="sbAuthRow">
-            <label class="dev-field"><span>Email</span><input type="email" id="txtSbEmail" placeholder="you@example.com"></label>
-            <label class="dev-field"><span>Password</span><input type="password" id="txtSbPass" placeholder="Min 6 chars"></label>
+            <label class="dev-field"><span>Email</span><input type="email" autocomplete="username" id="txtSbEmail" placeholder="you@example.com"></label>
+            <label class="dev-field"><span>Password</span><input type="password" autocomplete="current-password" id="txtSbPass" placeholder="Min 6 chars"></label>
           </div>
           <div class="chip-row">
-            <button type="button" class="btn-dev" id="btnSbSaveCfg">Save Keys</button>
             <button type="button" class="btn-dev primary" id="btnSbSignIn">Sign In</button>
             <button type="button" class="btn-dev" id="btnSbSignUp">Sign Up</button>
           </div>
-          <p class="map-bench-status" id="sbStatus">Not signed in · local mode active</p>
+
+          <label class="switch-row"><input type="checkbox" id="collectBehavior"><span>Learn from my interactions on this account</span></label>
+          <p class="map-bench-status">Interaction collection is optional. Location reports are kept for 30 days.</p>
           <div class="trait-grid" id="sbTraits"></div>
           <div class="log-box places-list" id="sbPlaces"></div>
         </div>

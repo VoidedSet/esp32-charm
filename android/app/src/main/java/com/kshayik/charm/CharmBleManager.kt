@@ -29,6 +29,7 @@ class CharmBleManager private constructor(private val appContext: Context) {
 
     interface Listener {
         fun onConnected(name: String)
+        fun onConnectionError(message: String)
         fun onDisconnected()
         fun onStatus(bytes: ByteArray)
         fun onLog(message: String)
@@ -48,14 +49,21 @@ class CharmBleManager private constructor(private val appContext: Context) {
     @Volatile var deviceName: String = "Charm"
         private set
 
-    private var gatt: BluetoothGatt? = null
+    @Volatile private var gatt: BluetoothGatt? = null
+    @Volatile private var authenticated = false
+    @Volatile private var mediaReady = false
     private var chConfig: BluetoothGattCharacteristic? = null
     private var chControl: BluetoothGattCharacteristic? = null
     private var chData: BluetoothGattCharacteristic? = null
     private var chStatus: BluetoothGattCharacteristic? = null
     private var chInfo: BluetoothGattCharacteristic? = null
 
-    private var mtuPayload = 160
+    private var mtuPayload = 17 // Default MTU 23 less ATT and Charm packet headers
+    private var discoveryStarted = false
+    private val discoveryFallback = Runnable { gatt?.let { discover(it) } }
+    private val connectionTimeout = Runnable { failConnection("Charm connection timed out. Try again nearby.") }
+    private var nearbyDevice: BluetoothDevice? = null
+    private val useNearbyDevice = Runnable { if (scanning) nearbyDevice?.let { connectToDevice(it) } }
     private var scanning = false
     private var scanTimeoutRunnable: Runnable? = null
 
@@ -100,61 +108,64 @@ class CharmBleManager private constructor(private val appContext: Context) {
         mainHandler.post { synchronized(listeners) { listeners.toList() }.forEach { it.onLog(msg) } }
     }
 
-    fun savedAddress(): String? = prefs.getString("last_mac", null)
+    private fun failConnection(message: String) {
+        stopScan()
+        disconnectInternal()
+        synchronized(listeners) { listeners.toList() }.forEach { it.onConnectionError(message) }
+    }
 
     fun startConnectOrScan() {
-        val adapter = btAdapter
-        if (adapter == null || !adapter.isEnabled) {
-            emitLog("Turn on Bluetooth to connect to Charm")
-            return
+        if (isConnected) return emitConnected(deviceName)
+        if (scanning || gatt != null) return
+        try {
+            if (btAdapter?.isEnabled != true) return failConnection("Turn on Bluetooth to connect to Charm")
+            startScan()
+        } catch (e: RuntimeException) {
+            failConnection("Check Bluetooth permissions and try again.")
         }
-        val saved = savedAddress()
-        if (saved != null) {
-            try {
-                val dev = adapter.getRemoteDevice(saved)
-                connectToDevice(dev)
-                return
-            } catch (_: Throwable) {
-            }
-        }
-        startScan()
     }
 
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             if (!scanning) return
-            stopScan()
-            prefs.edit().putString("last_mac", result.device.address).apply()
-            connectToDevice(result.device)
+            // Prefer the previous device, but never wait indefinitely for a stale address.
+            val saved = prefs.getString("last_mac", null)
+            if (saved == null || result.device.address == saved) {
+                connectToDevice(result.device)
+            } else if (nearbyDevice == null) {
+                nearbyDevice = result.device
+                mainHandler.postDelayed(useNearbyDevice, 1800L)
+            }
         }
 
         override fun onScanFailed(errorCode: Int) {
-            scanning = false
-            emitLog("BLE scan failed ($errorCode)")
+            if (scanning) failConnection("BLE scan failed ($errorCode)")
         }
     }
 
-    fun startScan() {
+    private fun startScan() {
         val scanner = btAdapter?.bluetoothLeScanner ?: run {
-            emitLog("BLE scanner unavailable")
+            failConnection("BLE scanner unavailable")
             return
         }
         if (scanning) return
         scanning = true
         emitLog("Scanning for Charm...")
-        val filter = ScanFilter.Builder().setServiceUuid(ParcelUuid(CharmProtocol.UUID_SERVICE)).build()
+        val service = ScanFilter.Builder().setServiceUuid(ParcelUuid(CharmProtocol.UUID_SERVICE)).build()
+        val beacon = ScanFilter.Builder().setManufacturerData(0xffff, byteArrayOf(0x43, 0x48, 1)).build()
         val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
-        scanner.startScan(listOf(filter), settings, scanCallback)
+        scanner.startScan(listOf(service, beacon), settings, scanCallback)
         scanTimeoutRunnable = Runnable {
             if (scanning) {
-                stopScan()
-                emitLog("Charm not found nearby")
+                failConnection("Charm not found. Check Bluetooth, location and whether another phone is connected.")
             }
         }
         mainHandler.postDelayed(scanTimeoutRunnable!!, 10000L)
     }
 
     private fun stopScan() {
+        mainHandler.removeCallbacks(useNearbyDevice)
+        nearbyDevice = null
         scanTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
         scanTimeoutRunnable = null
         if (!scanning) return
@@ -167,26 +178,45 @@ class CharmBleManager private constructor(private val appContext: Context) {
 
     private fun connectToDevice(device: BluetoothDevice) {
         stopScan()
-        disconnectInternal(forget = false)
-        deviceName = device.name ?: "Charm"
-        emitLog("Connecting to $deviceName...")
-        gatt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            device.connectGatt(appContext, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
-        } else {
-            device.connectGatt(appContext, false, gattCallback)
+        disconnectInternal()
+        try {
+            deviceName = device.name ?: "Charm"
+            emitLog("Connecting to $deviceName...")
+            gatt = device.connectGatt(appContext, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+                ?: return failConnection("Android could not open the Charm connection.")
+            mainHandler.postDelayed(connectionTimeout, 12000L)
+        } catch (e: RuntimeException) {
+            failConnection("Could not connect. Check Bluetooth and Nearby devices permissions.")
         }
     }
 
     fun disconnect(forget: Boolean = true) {
         stopScan()
         if (forget) prefs.edit().remove("last_mac").apply()
-        disconnectInternal(forget)
+        disconnectInternal()
+        emitDisconnected()
     }
 
-    private fun disconnectInternal(forget: Boolean) {
-        mainHandler.removeCallbacks(heartbeatRunnable)
-        if (forget) lastPlayback = null
+    private fun disconnectInternal() {
+        mainHandler.removeCallbacks(connectionTimeout)
+        mainHandler.removeCallbacks(discoveryFallback)
+        discoveryStarted = false
+        mtuPayload = 17
+        val connected = isConnected
         isConnected = false
+        authenticated = false
+        mediaReady = false
+        if (connected) appContext.stopService(Intent(appContext, CharmForegroundService::class.java))
+        mainHandler.removeCallbacks(heartbeatRunnable)
+        lastPlayback = null
+        synchronized(opLock) {
+            pendingOk = false
+            pendingLatch?.countDown()
+            pendingLatch = null
+            statusWaitResult = 0
+            statusWaitLatch?.countDown()
+            statusWaitLatch = null
+        }
         gatt?.let {
             try { it.disconnect() } catch (_: Throwable) {}
             try { it.close() } catch (_: Throwable) {}
@@ -195,38 +225,52 @@ class CharmBleManager private constructor(private val appContext: Context) {
         chConfig = null; chControl = null; chData = null; chStatus = null; chInfo = null
     }
 
+    private fun discover(g: BluetoothGatt) {
+        if (discoveryStarted) return
+        discoveryStarted = true
+        mainHandler.removeCallbacks(discoveryFallback)
+        if (!g.discoverServices()) failConnection("Could not start Charm service discovery.")
+    }
+
+    // Keep setup and teardown on the main thread. Ignore late callbacks from previous sessions.
+    private fun setup(g: BluetoothGatt, block: () -> Unit) {
+        mainHandler.post {
+            if (gatt === g) {
+                try {
+                    block()
+                } catch (e: RuntimeException) {
+                    failConnection("Bluetooth setup failed. Check permissions and reconnect.")
+                }
+            }
+        }
+    }
+
     private val gattCallback = object : BluetoothGattCallback() {
-        override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+        override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) = setup(g) {
             if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
                 deviceName = g.device.name ?: "Charm"
                 g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
-                g.requestMtu(247)
-            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                isConnected = false
-                mainHandler.removeCallbacks(heartbeatRunnable)
-                try { g.close() } catch (_: Throwable) {}
-                if (gatt === g) gatt = null
+                if (g.requestMtu(247)) mainHandler.postDelayed(discoveryFallback, 1800L)
+                else discover(g)
+            } else if (newState == BluetoothProfile.STATE_DISCONNECTED || status != BluetoothGatt.GATT_SUCCESS) {
+                if (!isConnected) return@setup failConnection("Charm connection failed ($status). Try again nearby.")
+                disconnectInternal()
                 emitDisconnected()
             }
         }
 
-        override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
-            mtuPayload = if (status == BluetoothGatt.GATT_SUCCESS) (mtu - 6).coerceIn(40, 180) else 120
-            g.discoverServices()
+        override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) = setup(g) {
+            if (status == BluetoothGatt.GATT_SUCCESS) mtuPayload = (mtu - 6).coerceIn(17, 180)
+            discover(g)
         }
 
-        override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+        override fun onServicesDiscovered(g: BluetoothGatt, status: Int) = setup(g) {
             if (status != BluetoothGatt.GATT_SUCCESS) {
-                disconnectInternal(forget = false)
-                emitDisconnected()
-                return
+                return@setup failConnection("Could not discover Charm services ($status).")
             }
             val svc = g.getService(CharmProtocol.UUID_SERVICE)
             if (svc == null) {
-                emitLog("Charm GATT service not found")
-                disconnectInternal(forget = false)
-                emitDisconnected()
-                return
+                return@setup failConnection("Charm GATT service not found")
             }
             chConfig = svc.getCharacteristic(CharmProtocol.UUID_CONFIG)
             chControl = svc.getCharacteristic(CharmProtocol.UUID_CONTROL)
@@ -235,26 +279,25 @@ class CharmBleManager private constructor(private val appContext: Context) {
             chInfo = svc.getCharacteristic(CharmProtocol.UUID_INFO)
 
             val st = chStatus
-            if (st != null) {
-                g.setCharacteristicNotification(st, true)
-                val cccd = st.getDescriptor(CharmProtocol.UUID_CCCD)
-                if (cccd != null) {
-                    writeDescriptorCompat(g, cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
-                    return
-                }
+            val cccd = st?.getDescriptor(CharmProtocol.UUID_CCCD)
+            if (st == null || cccd == null || chInfo == null || chControl == null || chConfig == null || chData == null) {
+                return@setup failConnection("Charm is missing required BLE characteristics.")
             }
-            markReady()
+            if (!g.setCharacteristicNotification(st, true) ||
+                !writeDescriptorCompat(g, cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)) {
+                failConnection("Could not enable Charm pairing notifications.")
+            }
         }
 
-        override fun onDescriptorWrite(g: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
-            markReady()
-        }
-
-        private fun markReady() {
+        override fun onDescriptorWrite(g: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) = setup(g) {
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                return@setup failConnection("Charm pairing notifications failed ($status).")
+            }
+            mainHandler.removeCallbacks(connectionTimeout)
+            prefs.edit().putString("last_mac", g.device.address).apply()
             isConnected = true
-            startForegroundService()
+            runCatching { startForegroundService() }.onFailure { emitLog("Background syncing unavailable") }
             emitConnected(deviceName)
-            MediaSyncListenerService.requestSync()
         }
 
         override fun onCharacteristicRead(
@@ -263,7 +306,7 @@ class CharmBleManager private constructor(private val appContext: Context) {
             value: ByteArray,
             status: Int,
         ) {
-            completeOp(status == BluetoothGatt.GATT_SUCCESS, value)
+            if (gatt === g) completeOp(status == BluetoothGatt.GATT_SUCCESS, value)
         }
 
         @Deprecated("Deprecated in API 33")
@@ -273,7 +316,7 @@ class CharmBleManager private constructor(private val appContext: Context) {
             status: Int,
         ) {
             @Suppress("DEPRECATION")
-            completeOp(status == BluetoothGatt.GATT_SUCCESS, characteristic.value)
+            if (gatt === g) completeOp(status == BluetoothGatt.GATT_SUCCESS, characteristic.value)
         }
 
         override fun onCharacteristicWrite(
@@ -281,7 +324,7 @@ class CharmBleManager private constructor(private val appContext: Context) {
             characteristic: BluetoothGattCharacteristic,
             status: Int,
         ) {
-            completeOp(status == BluetoothGatt.GATT_SUCCESS, null)
+            if (gatt === g) completeOp(status == BluetoothGatt.GATT_SUCCESS, null)
         }
 
         override fun onCharacteristicChanged(
@@ -289,13 +332,13 @@ class CharmBleManager private constructor(private val appContext: Context) {
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray,
         ) {
-            handleStatusBytes(value)
+            if (gatt === g) handleStatusBytes(value)
         }
 
         @Deprecated("Deprecated in API 33")
         override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
             @Suppress("DEPRECATION")
-            characteristic.value?.let { handleStatusBytes(it) }
+            if (gatt === g) characteristic.value?.let { handleStatusBytes(it) }
         }
     }
 
@@ -310,7 +353,14 @@ class CharmBleManager private constructor(private val appContext: Context) {
                 l.countDown()
             }
         }
+        if (code == CharmProtocol.ST_PAIR_OK) authenticated = true
         emitStatus(bytes)
+    }
+
+    private fun enableMedia() {
+        if (!isConnected || !authenticated || mediaReady) return
+        mediaReady = true
+        MediaSyncListenerService.requestSync()
     }
 
     private fun completeOp(ok: Boolean, data: ByteArray?) {
@@ -322,9 +372,9 @@ class CharmBleManager private constructor(private val appContext: Context) {
         }
     }
 
-    private fun writeDescriptorCompat(g: BluetoothGatt, d: BluetoothGattDescriptor, value: ByteArray) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            g.writeDescriptor(d, value)
+    private fun writeDescriptorCompat(g: BluetoothGatt, d: BluetoothGattDescriptor, value: ByteArray): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            g.writeDescriptor(d, value) == BluetoothGatt.GATT_SUCCESS
         } else {
             @Suppress("DEPRECATION")
             d.value = value
@@ -364,8 +414,21 @@ class CharmBleManager private constructor(private val appContext: Context) {
         return pendingOk
     }
 
-    fun readInfoSync(): ByteArray? = readCharSync(chInfo)
-    fun readConfigSync(): ByteArray? = readCharSync(chConfig)
+    // WebView calls these on its bridge thread. Share the media queue since GATT
+    // allows one pending operation at a time and callbacks share a single latch.
+    fun readInfoSync(): ByteArray? = worker.submit<ByteArray?> {
+        // Always request the complete value. Authenticated INFO can be longer
+        // than the public read. Finish the config exchange before sending art.
+        val info = readCharSync(chInfo)
+        if (info != null && info.size >= 7 && (info.size == 7 || (info[7].toInt() and 2) == 0)) {
+            authenticated = true
+        }
+        info
+    }.get()
+
+    fun readConfigSync(): ByteArray? = worker.submit<ByteArray?> {
+        readCharSync(chConfig)?.also { enableMedia() }
+    }.get()
 
     private fun readCharSync(ch: BluetoothGattCharacteristic?): ByteArray? {
         val g = gatt ?: return null
@@ -385,16 +448,31 @@ class CharmBleManager private constructor(private val appContext: Context) {
     }
 
     fun writeConfigAsync(bytes: ByteArray) {
-        worker.execute { writeCharSync(chConfig, bytes, withResponse = true) }
+        worker.execute {
+            if (writeCharSync(chConfig, bytes, withResponse = true)) enableMedia()
+        }
     }
 
     fun writeControlAsync(bytes: ByteArray) {
-        worker.execute { writeControlSync(bytes) }
+        val session = gatt ?: return
+        worker.execute {
+            if (session !== gatt) return@execute
+            val ok = writeControlSync(bytes)
+            if (ok && bytes.firstOrNull() == 0x42.toByte()) {
+                mainHandler.post { if (session === gatt) disconnect() }
+            }
+        }
     }
 
     fun writeControlSync(bytes: ByteArray): Boolean = writeCharSync(chControl, bytes, withResponse = true)
 
     fun transferBlobSync(
+        type: Byte, beginOp: Byte, commitOp: Byte, okCode: Byte, badCode: Byte, bytes: ByteArray,
+    ): Boolean = worker.submit<Boolean> {
+        transferBlob(type, beginOp, commitOp, okCode, badCode, bytes)
+    }.get()
+
+    private fun transferBlob(
         type: Byte,
         beginOp: Byte,
         commitOp: Byte,
@@ -402,9 +480,11 @@ class CharmBleManager private constructor(private val appContext: Context) {
         badCode: Byte,
         bytes: ByteArray,
     ): Boolean {
+        val session = gatt ?: return false
         if (!isConnected || chControl == null || chData == null) return false
         val sum = CharmProtocol.fletcher16(bytes)
         for (attempt in 0 until 2) {
+            if (session !== gatt) return false
             val chunk = if (attempt == 0) mtuPayload else minOf(80, mtuPayload)
             if (!writeControlSync(byteArrayOf(beginOp))) return false
 
@@ -413,6 +493,7 @@ class CharmBleManager private constructor(private val appContext: Context) {
             val buf = ByteArray(chunk)
             var chunkFail = false
             while (off < bytes.size) {
+                if (session !== gatt) return false
                 val len = minOf(chunk, bytes.size - off)
                 System.arraycopy(bytes, off, buf, 0, len)
                 val pkt = CharmProtocol.dataPacket(type, off, buf, len)
@@ -444,8 +525,10 @@ class CharmBleManager private constructor(private val appContext: Context) {
     }
 
     fun syncVinylMediaAsync(assets: VinylAssets?, playing: Boolean) {
+        if (!mediaReady) return
+        val current = gatt
         worker.execute {
-            if (!isConnected) return@execute
+            if (!isConnected || !mediaReady || current !== gatt) return@execute
             if (!playing || assets == null) {
                 lastPlayback = Triple(false, intArrayOf(0, 0, 0), intArrayOf(0, 0, 0))
                 mainHandler.removeCallbacks(heartbeatRunnable)
@@ -454,7 +537,7 @@ class CharmBleManager private constructor(private val appContext: Context) {
             }
 
             if (assets.coverRgb565 != null) {
-                transferBlobSync(
+                transferBlob(
                     CharmProtocol.PKT_COVER,
                     CharmProtocol.OP_COVER_BEGIN,
                     CharmProtocol.OP_COVER_COMMIT,
@@ -466,7 +549,8 @@ class CharmBleManager private constructor(private val appContext: Context) {
                 writeControlSync(byteArrayOf(CharmProtocol.OP_CLEAR_COVER))
             }
 
-            transferBlobSync(
+            if (current !== gatt || !mediaReady) return@execute
+            transferBlob(
                 CharmProtocol.PKT_RING,
                 CharmProtocol.OP_RING_BEGIN,
                 CharmProtocol.OP_RING_COMMIT,
@@ -475,6 +559,7 @@ class CharmBleManager private constructor(private val appContext: Context) {
                 assets.ring1bpp,
             )
 
+            if (current !== gatt || !mediaReady) return@execute
             lastPlayback = Triple(true, assets.accentRgb, assets.textRgb)
             writeControlSync(CharmProtocol.ctlPlayback(true, assets.accentRgb, assets.textRgb))
             mainHandler.removeCallbacks(heartbeatRunnable)

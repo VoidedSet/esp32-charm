@@ -918,6 +918,7 @@ body.dev-mode .stage {
 }
 
 .stage-map-canvas {
+  touch-action: none;
   position: absolute;
   inset: 0;
   width: 100%;
@@ -1063,3 +1064,53 @@ body.dev-mode .stage {
 .places-list {
   max-height: 92px;
 }
+
+.top-actions button { min-height: 44px; min-width: 44px; touch-action: manipulation; }
+.charm-name-btn { max-width: 35vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#connectionStatus {
+  position: absolute; top: 100%; right: 20px; max-width: 85vw;
+  font-size: .82rem; background: #11131bee; padding: 7px 12px; border-radius: 12px;
+}
+#connectionStatus:empty { display: none; }
+#finder {
+  background: #101118; color: white; width: min(94vw, 520px);
+  margin: auto; max-height: 85dvh; border: 1px solid #ffffff24; border-radius: 20px;
+  padding: 16px; overflow: auto; touch-action: pan-y;
+}
+#finder::backdrop { background: #0009; }
+#finder .dev-card { margin-top: 12px; }
+#finder .copy-row { flex-wrap: wrap; }
+#finder input { min-width: 0; }
+.map-area-label { background: #101118dd; color: white; max-width: 90vw; padding: 9px 14px; }
+
+#finder .dev-card-head { flex-wrap: wrap; }
+#finder summary { font-size: .85rem; color: #bbb; cursor: pointer; margin-bottom: 10px; }
+#finder select { background: #21232b; }
+@media (max-width: 500px) {
+  .top-actions { gap: 3px; flex-wrap: wrap; justify-content: end; }
+  .topbar { padding-inline: 10px; }
+  .dev-link { padding-inline: 3px; }
+}
+
+#finder .copy-row input {
+  min-height: 38px; padding: 0 10px; background: #11131b; border-radius: 10px;
+  border: 1px solid var(--border); color: white;
+}
+.sighting {
+  display: block; width: 100%; padding: 9px 0; text-align: left;
+  background: transparent; color: inherit; border: none;
+}
+#finder .switch-row, #finder summary { font-size: .84rem; line-height: 1.5; }
+#finder .btn-dev { min-height: 38px; }
+#finder .row2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 500px) {
+  #finder .row2 { grid-template-columns: 1fr; }
+}
+
+.map-attribution, .map-tile-status {
+  position: fixed; z-index: 18; background: #101118ec; color: #eee;
+  border-radius: 8px; padding: 5px 8px; font-size: .72rem;
+}
+.map-attribution { right: 10px; bottom: max(8px, env(safe-area-inset-bottom)); }
+.map-tile-status { left: 15px; bottom: 100px; max-width: 85vw; }
+.map-area-label { bottom: max(42px, env(safe-area-inset-bottom)); }

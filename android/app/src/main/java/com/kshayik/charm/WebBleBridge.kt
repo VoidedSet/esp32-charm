@@ -12,12 +12,22 @@ class WebBleBridge(
 
     @JavascriptInterface
     fun connect() {
-        activity.ensureBlePermissionsAndConnect()
+        activity.runOnUiThread { activity.ensureBlePermissionsAndConnect() }
+    }
+
+    @JavascriptInterface
+    fun startBeaconScan() {
+        activity.runOnUiThread { activity.startBeaconScan() }
+    }
+
+    @JavascriptInterface
+    fun stopBeaconScan() {
+        activity.runOnUiThread { activity.stopBeaconScan() }
     }
 
     @JavascriptInterface
     fun disconnect() {
-        ble.disconnect(forget = true)
+        activity.runOnUiThread { ble.disconnect(forget = true) }
     }
 
     @JavascriptInterface

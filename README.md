@@ -1,6 +1,6 @@
 # ESP32-C3 Round-Display Charm
 
-Pocket-sized round-display charm powered by a **Seeed Studio XIAO ESP32-C3** and a **GoldenMorning 1.28" 240×240 GC9A01 IPS TFT**, controlled over BLE by a zero-install Web Bluetooth companion page. No external sensors, buttons, or touch input.
+Pocket-sized round-display charm powered by a **Seeed Studio XIAO ESP32-C3** and a **GoldenMorning 1.28" 240×240 GC9A01 IPS TFT**, controlled over BLE by a zero-install Web Bluetooth companion page. The companion supplies location. The onboard BOOT button supports wake and pairing reset.
 
 ## Operating Modes
 
@@ -9,6 +9,9 @@ Pocket-sized round-display charm powered by a **Seeed Studio XIAO ESP32-C3** and
    - **Co-rotating disc:** Full album cover (`r = 12..83`) mapped via 16.16 fixed-point inverse rotation inside a 35 px wide album-accent outer ribbon (`r = 84..118`) and matching accent center spindle hole (`r = 0..11`).
    - **Perimeter text ribbon:** `1024×24` 1-bit strip pre-rendered in a geometric sans font with an album-harmonized high-contrast dark ink color, spinning clockwise in lockstep with the cover art.
    - Reverts automatically to Idle Pet on pause, disconnect, or after 45 s without a playback heartbeat.
+
+3. **Map** — Tap **map** in the companion. The phone supplies a location estimate and uploads live roads to supported firmware. Offline sightings are time-stamped. The ESP32 has no GPS.
+4. **Pairing** — Tap the name in the upper corner and enter the code shown on the display. Use **sign in → Link Charm** to claim the paired device. See [account, location and deployment setup](docs/ACCOUNTS.md).
 
 ## Hardware & Wiring
 
@@ -48,7 +51,7 @@ Zero-build, zero-install static ES-module app (`web/index.html`) using Web Bluet
 
 ```bash
 # Serve locally (http://localhost is a secure context for Web Bluetooth)
-python -m http.server -d web 8080
+python serve.py
 ```
 
 Open `http://localhost:8080` in Chrome or Edge (desktop/Android), or Bluefy on iOS. For phone use over a LAN or GitHub Pages, serve over **HTTPS** (required for Web Bluetooth and Spotify PKCE).
@@ -58,7 +61,7 @@ Open `http://localhost:8080` in Chrome or Edge (desktop/Android), or Bluefy on i
 
 ## Android Companion App (`android/`) & Cloud APK Build
 
-For Android users, `android/` provides a lightweight native Kotlin WebView + BLE + `NotificationListenerService` wrapper that reads system Now Playing metadata & album art (Spotify, YouTube Music, Apple Music, etc.) silently in the background with the screen off.
+For Android users, `android/` provides a native Kotlin WebView + BLE + `NotificationListenerService` wrapper that reads system Now Playing metadata & album art (Spotify, YouTube Music, Apple Music, etc.) after optional notification access is enabled from **find → Enable music sync**.
 
 - GitHub Actions workflow ([build-android.yml](.github/workflows/build-android.yml)) builds `CharmCompanion-debug.apk` in the cloud without requiring local Android Studio installation.
 

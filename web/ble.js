@@ -72,7 +72,11 @@ export class CharmBle {
 
   handleNativeEvent(ev) {
     if (!ev || !ev.type) return;
+    if (ev.type === 'beacon') return this.onBeacon?.(ev.bytes, ev.rssi);
+    if (ev.type === 'scanError') return this.onScanError?.(ev.message);
+    if (ev.type === 'connectionError') return this.onConnectionError?.(ev.message);
     if (ev.type === 'connected') {
+      if (this.nativeConnected) return;
       this.nativeConnected = true;
       this.nativeName = ev.name || 'Charm';
       this.log(`Connected to ${this.nativeName}`);
@@ -138,7 +142,10 @@ export class CharmBle {
     this.chars = {};
     this.server = null;
     this.nativeConnected = false;
-    for (const w of this.waiters.splice(0)) w.reject(new Error('Disconnected'));
+    for (const w of this.waiters.splice(0)) {
+      clearTimeout(w.timer);
+      w.reject(new Error('Disconnected'));
+    }
     this.log('Disconnected from Charm');
     if (this.onDisconnect) this.onDisconnect();
   }
@@ -182,35 +189,27 @@ export class CharmBle {
     return this.waitForStatus(codes, timeoutMs, true);
   }
 
-  async readInfo() {
-    if (this.isNative) {
-      const b = base64ToBytes(window.CharmNative.readInfoBase64());
-      if (b.length < 7) return { protoVer: 1, fw: '1.0', coverSize: 120, ringW: 1024, ringH: 24, setupDone: true, pairingEnabled: false };
-      const flags = b.length > 7 ? b[7] : 0;
-      return {
-        protoVer: b[0],
-        fw: `${b[1]}.${b[2]}`,
-        coverSize: b[3],
-        ringW: b[4] | (b[5] << 8),
-        ringH: b[6],
-        setupDone: Boolean(flags & 1),
-        pairingEnabled: Boolean(flags & 2),
-      };
-    }
-    return this.enqueue(async () => {
-      const dv = await this.chars.info.readValue();
-      const b = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength);
-      const flags = b.length > 7 ? b[7] : 0;
-      return {
-        protoVer: b[0],
-        fw: `${b[1]}.${b[2]}`,
-        coverSize: b[3],
-        ringW: b[4] | (b[5] << 8),
-        ringH: b[6],
-        setupDone: Boolean(flags & 1),
-        pairingEnabled: Boolean(flags & 2),
-      };
-    });
+  async readInfo(includeClaim = false) {
+    const b = this.isNative
+      ? base64ToBytes(window.CharmNative.readInfoBase64())
+      : await this.enqueue(async () => {
+        const dv = await this.chars.info.readValue();
+        return new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength);
+      });
+    if (b.length < 7) throw new Error('Could not read Charm info. Tap to reconnect.');
+    const flags = b[7] || 0;
+    return {
+      protoVer: b[0], fw: `${b[1]}.${b[2]}`, coverSize: b[3],
+      ringW: b[4] | (b[5] << 8), ringH: b[6],
+      setupDone: Boolean(flags & 1), pairingEnabled: Boolean(flags & 2),
+      mapEnabled: Boolean(flags & 4),
+      claimSecret: includeClaim && b.length >= 30
+        ? Array.from(b.slice(14, 30), v => v.toString(16).padStart(2, '0')).join('')
+        : null,
+      charmIdHex: b.length >= 14
+        ? Array.from(b.slice(8, 14), v => v.toString(16).padStart(2, '0')).join(':')
+        : null,
+    };
   }
 
   async authenticate(token8) {

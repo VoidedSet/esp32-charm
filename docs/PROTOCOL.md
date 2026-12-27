@@ -13,9 +13,11 @@ Device name: `Charm`. Advertises the service UUID below (Web Bluetooth filters o
 
 (`…` = `-5b1e-4f6a-9d2c-1a8e0c4b7f00`.) All multi-byte ints little-endian.
 
-## INFO (read, 8 bytes)
+## INFO (read, v1 with optional extensions)
 `[protoVer, fwMajor, fwMinor, coverSize, ringW lo, ringW hi, ringH, flags]`
-→ v1: `1, 1, 0, 120, 0x00, 0x04 (=1024), 24, flags` (`bit0=setupDone`, `bit1=pairingEnabled`).
+→ v1: `1, 1, 0, 120, 0x00, 0x04 (=1024), 24, flags` (`bit0=setupDone`, `bit1=pairingEnabled`, `bit2=mapEnabled`).
+
+Legacy devices can return just the first eight bytes. New devices append the six raw beacon ID bytes at offsets 8–13. After app pairing succeeds an INFO reread also includes a 16-byte ownership secret at offsets 14–29. Only the account link flow should request this value. Never log it. See [account setup](ACCOUNTS.md).
 
 ## CONFIG (16 bytes, persisted in NVS after 2 s)
 | idx | field |
@@ -69,7 +71,7 @@ Fletcher-16: `s1=(s1+b)%255; s2=(s2+s1)%255; return s2<<8|s1`.
 
 ## STATUS notifications `[code, a, b, c]`
 `0x01` cover ok · `0x02` ring ok · `0x03` map ok · `0x81` cover rejected · `0x82` ring rejected · `0x83` map rejected ·
-`0x10` mode (a: 0 idle, 1 vinyl, 2 pair) ·
+`0x10` mode (a: 0 idle, 1 vinyl, 2 pair, 3 map) ·
 `0x20` pair ok (a: setupDone 0/1) · `0x21` pair code required (displayed on screen) · `0xA1` pair bad code (a: attempts left).
 
 ## BLE Crowdsourcing Beacon (Scan Response Manufacturer Data)
@@ -78,4 +80,4 @@ Company ID `0xFFFF`, 10-byte payload (`12` bytes on wire with Company ID):
 
 ## Transfer sequence
 `COVER_BEGIN → DATA… → COVER_COMMIT → wait STATUS 0x01/0x81`, then same for ring, then
-`PLAYBACK(1, accent)`. The web app never sends DATA while a commit is un-acked.
+`PLAYBACK(1, accent)`. Use the same sequence with MAP_BEGIN, DATA, MAP_COMMIT and STATUS 0x03 for live roads. Send MAP_MODE only after acknowledgement. The display priority is pairing, map, vinyl, idle. Disconnect clears map state.

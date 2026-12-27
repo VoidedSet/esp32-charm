@@ -29,6 +29,7 @@ object CharmProtocol {
 
     const val ST_COVER_OK: Byte = 0x01
     const val ST_RING_OK: Byte = 0x02
+    const val ST_PAIR_OK: Byte = 0x20
     const val ST_COVER_BAD: Byte = 0x81.toByte()
     const val ST_RING_BAD: Byte = 0x82.toByte()
 

@@ -9,8 +9,8 @@ import {
   rgbaToRgb565BE, vinylPalette, formatRingLabel, renderRingBitmap, coverImageData, loadImage,
 } from './imaging.js';
 import {
-  getTimeOfDay, generateDemoRoads, fetchIpLocation, fetchOsmRoads, fetchAreaName, encodeMapPacket,
-  latLonToWorld, worldToLatLon, stagePxPerWorld, prefetchBoundedTiles, TILE_SIZE, drawStageMap, drawMapPreview240,
+  getTimeOfDay, generateDemoRoads, fetchOsmRoads, fetchAreaName, encodeMapPacket,
+  latLonToWorld, stagePxPerWorld, prefetchBoundedTiles, TILE_SIZE, drawStageMap, drawMapPreview240,
 } from './map.js';
 import { nameColor, randomHarmoniousPair } from './color-names.js';
 import { CharmBle } from './ble.js';
@@ -76,6 +76,11 @@ let displayAngle = (() => {
   } catch { return 180; }
 })();
 let cloudTraits = null;
+let insightsTimer = null;
+const lastBehaviorAt = new Map();
+function behaviorEnabled() {
+  try { return localStorage.getItem("charm.behavior." + cloud.userId) === "1"; } catch { return false; }
+}
 let cloudTimer = null;
 let homeActive = false;
 let activeExpr = EXPR_AUTO;
@@ -113,13 +118,22 @@ let mapLon = null;
 let mapRoads = generateDemoRoads(1);
 let mapStageRoads = mapRoads;
 let mapSource = 'demo';
-let mapLoading = false;
-let mapLastFetchAt = 0;
+let mapRequest = 0;
+let followMap = false;
+let resetScan = () => {};
+let paired = false;
+let connectedId = null;
+let mapCapable = false;
+let ownedIds = [];
+let accountGeneration = 0;
+const ownsConnected = () => cloud.signedIn && paired && ownedIds.includes(connectedId);
+let connecting = false;
+let lastKnown = null;
+try { lastKnown = JSON.parse(localStorage.getItem('charm.lastKnown')); } catch {}
 let mapPacket = encodeMapPacket(mapRoads, { timeOfDay: getTimeOfDay('auto').id, hasFix: false, pinRgb: cfg.body });
-let charmWorld = latLonToWorld(37.7749, -122.4194);
+let charmWorld = { x: 0, y: 0 };
 let mapUserZoom = 1.0;
 let mapUserZoomTarget = 1.0;
-let areaLookupTimer = null;
 const mapPan = { x: 0, y: 0, targetX: 0, targetY: 0, dragging: false, startX: 0, startY: 0, baseX: 0, baseY: 0 };
 let lastHeroTapAt = 0;
 let lastHeroTapX = 0;
@@ -164,6 +178,7 @@ function saveCharmName(name) {
   charmName = clean;
   try { localStorage.setItem('charm.name.v1', clean); } catch {}
   document.title = clean;
+  scheduleCloudSync();
   updateConnUi();
 }
 
@@ -485,79 +500,97 @@ function rebuildMapPacket() {
   if (areaEl) areaEl.textContent = mapAreaName;
 }
 
-async function refreshMapLocationAndRoads({ requestGeo = true, syncBle = false } = {}) {
-  if (mapLoading) return;
-  mapLoading = true;
-  const st = $('mapBenchStatus');
-  if (st) st.textContent = 'Locating & fetching OSM roads...';
+function phoneLocation() {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) return reject(new Error('Location unavailable. Use HTTPS or the Android app.'));
+    navigator.geolocation.getCurrentPosition(({ coords, timestamp }) => {
+      resolve({ lat: coords.latitude, lon: coords.longitude, accuracy: Math.round(coords.accuracy), timestamp });
+    }, e => reject(new Error(e.code === 1 ? 'Allow location access, then retry.' : 'No fix. Check location services and retry.')),
+    { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 });
+  });
+}
 
-  try {
-    if (requestGeo && (mapLat === null || mapLon === null) && navigator.geolocation) {
-      await new Promise((resolve) => {
-        navigator.geolocation.getCurrentPosition(
-          (pos) => {
-            mapLat = pos.coords.latitude;
-            mapLon = pos.coords.longitude;
-            resolve();
-          },
-          () => resolve(),
-          { enableHighAccuracy: true, timeout: 4500, maximumAge: 60000 },
-        );
-      });
-    }
+function centerMap(point, label) {
+  mapRequest++;
+  mapLat = point.lat;
+  mapLon = point.lon;
+  mapAreaName = label;
+  charmWorld = latLonToWorld(mapLat, mapLon);
+  Object.assign(mapPan, { x: 0, y: 0, targetX: 0, targetY: 0, dragging: false });
+  $('mapAreaLabel').textContent = label;
+  $('txtMapLat').value = mapLat.toFixed(5);
+  $('txtMapLon').value = mapLon.toFixed(5);
+}
 
-    if (requestGeo && (mapLat === null || mapLon === null)) {
-      const ipLoc = await fetchIpLocation();
-      if (ipLoc) {
-        mapLat = ipLoc.lat;
-        mapLon = ipLoc.lon;
-        if (ipLoc.city) mapAreaName = ipLoc.city;
-      }
-    }
+function showLastKnown() {
+  if (!lastKnown) return false;
+  centerMap(lastKnown, 'Last seen near this phone · ' + new Date(lastKnown.timestamp).toLocaleString());
+  return true;
+}
 
-    if (mapLat !== null && mapLon !== null) {
-      if ($('txtMapLat')) $('txtMapLat').value = mapLat.toFixed(5);
-      if ($('txtMapLon')) $('txtMapLon').value = mapLon.toFixed(5);
-      charmWorld = latLonToWorld(mapLat, mapLon);
-      prefetchBoundedTiles(charmWorld.x, charmWorld.y, charmWorld.x, charmWorld.y, layout.stageW, layout.stageH, 1, 2);
-      const [res, area] = await Promise.all([
-        fetchOsmRoads(mapLat, mapLon, 520),
-        fetchAreaName(mapLat, mapLon),
-      ]);
-      mapRoads = res.roads;
-      mapStageRoads = res.stageRoads || res.roads;
-      mapSource = res.source;
-      mapAreaName = area || mapAreaName || 'nearby';
-      mapLastFetchAt = performance.now();
-    } else {
-      mapRoads = generateDemoRoads(1);
-      mapStageRoads = mapRoads;
-      mapSource = 'demo';
-      mapAreaName = 'nearby';
+async function refreshMapLocationAndRoads({ requestGeo = true } = {}) {
+  followMap = requestGeo && paired;
+  const request = ++mapRequest;
+  const wasPaired = paired;
+  let point = { lat: mapLat, lon: mapLon };
+  if (requestGeo) {
+    $('mapAreaLabel').textContent = 'Locating phone…';
+    try {
+      point = await phoneLocation();
+    } catch (err) {
+      if (request !== mapRequest) return;
+      if (mapCapable && mapActive) ble.sendMapMode(false).catch(e => log(e.message));
+      if (!showLastKnown()) mapLat = mapLon = null;
+      $('mapAreaLabel').textContent = (lastKnown ? mapAreaName + ' · ' : '') + err.message;
+      return;
     }
-  } finally {
-    mapLoading = false;
-    rebuildMapPacket();
   }
-
-  if (syncBle && ble.connected) {
-    const tod = getTimeOfDay('auto');
+  if (request !== mapRequest) return;
+  if (!Number.isFinite(point.lat) || !Number.isFinite(point.lon) || Math.abs(point.lat) > 90 || Math.abs(point.lon) > 180) return;
+  const nearby = requestGeo && wasPaired && paired;
+  const label = !requestGeo ? 'Manual preview' :
+    (nearby ? 'Charm near this phone' : 'Phone only · Charm disconnected') + ' · ±' + point.accuracy + ' m';
+  if (nearby) {
+    lastKnown = { ...point, id: connectedId };
+    if (ownsConnected() && point.accuracy <= 1000) {
+      cloud.reportSighting({ charmIdHex: connectedId, lat: point.lat, lon: point.lon, flags: BEACON_FLAG.SETUP, accuracy: point.accuracy })
+        .catch(err => { $('sbStatus').textContent = err.message; });
+    }
+    try { localStorage.setItem('charm.lastKnown', JSON.stringify(lastKnown)); } catch {}
+  }
+  centerMap(point, label);
+  const generation = mapRequest;
+  const [res, area] = await Promise.all([
+    fetchOsmRoads(point.lat, point.lon, 520),
+    fetchAreaName(point.lat, point.lon),
+  ]);
+  if (generation !== mapRequest) return;
+  mapRoads = res.roads;
+  mapStageRoads = res.stageRoads || res.roads;
+  mapSource = res.source;
+  const coords = point.lat.toFixed(4) + ', ' + point.lon.toFixed(4);
+  mapAreaName = label + ' · ' + (area && area !== 'nearby' ? area : coords);
+  rebuildMapPacket();
+  if (mapActive && mapCapable && mapSource !== 'live') {
+    ble.sendMapMode(false).catch(e => log(e.message));
+    $('mapAreaLabel').textContent = mapAreaName + ' · No device roads available';
+  }
+  if (mapActive && mapCapable && mapSource === 'live') {
     try {
       await ble.sendMapData(mapPacket);
-      await ble.sendMapMode(mapActive, tod.id);
-    } catch (e) {
-      log(e.message);
+      if (mapActive && mapCapable && generation === mapRequest) await ble.sendMapMode(true, getTimeOfDay('auto').id);
+    } catch (err) {
+      $('mapAreaLabel').textContent = mapAreaName + ' · Device map unavailable';
+      log(err.message);
     }
   }
-
-  if (cloud.signedIn && mapLat !== null && mapLon !== null) {
-    cloud.recordPlace(cloud.charmRow?.id, { lat: mapLat, lon: mapLon, areaName: mapAreaName })
-      .then(() => refreshCloudInsights())
-      .catch(() => {});
+  if (ownsConnected() && nearby && generation === mapRequest && cloud.charmRow?.device_id === connectedId) {
+    cloud.recordPlace(cloud.charmRow?.id, { lat: point.lat, lon: point.lon, areaName: area || 'nearby' })
+      .then(() => refreshCloudInsights()).catch(e => log(e.message));
   }
 }
 
-function toggleMapMode(forceState = null) {
+function toggleMapMode(forceState = null, keepPin = false) {
   if (wheelMode || swapAnim) return;
   mapActive = forceState === null ? !mapActive : Boolean(forceState);
   mapAnim = { startAt: performance.now(), from: mapZoom, to: mapActive ? 1 : 0, dur: 760 };
@@ -581,30 +614,42 @@ function toggleMapMode(forceState = null) {
   if (btnFlip) btnFlip.textContent = mapActive ? 'Zoom to Charm' : 'Toggle Map';
   updateConnUi();
 
-  const tod = getTimeOfDay('auto');
-  if (mapActive) {
-    const stale = !mapLastFetchAt || (performance.now() - mapLastFetchAt) > 60000;
-    if (stale) {
-      refreshMapLocationAndRoads({ requestGeo: true, syncBle: true });
-      return;
-    }
-  }
-  if (ble.connected) {
-    ble.sendMapMode(mapActive, tod.id).catch((e) => log(e.message));
+  $('btnMap').textContent = mapActive ? 'back' : 'map';
+  $('mapAttribution').classList.toggle('hidden', !mapActive);
+  if (!mapActive) $('mapTileStatus').classList.add('hidden');
+  if (!mapActive && mapCapable) ble.sendMapMode(false).catch(e => log(e.message));
+  if (mapActive && !keepPin) {
+    if (paired) refreshMapLocationAndRoads();
+    else if (ownedIds.length) locateOwned();
+    else if (!showLastKnown()) refreshMapLocationAndRoads();
   }
 }
 
+// Keep the foreground map current without overriding a selected historical pin.
+setInterval(() => {
+  if (!mapActive || !followMap || document.hidden || finder.open || mapPan.dragging ||
+      Math.abs(mapPan.targetX) + Math.abs(mapPan.targetY) > 2) return;
+  if (paired) refreshMapLocationAndRoads();
+  else if (ownedIds.length) locateOwned();
+}, 60000);
+
+function connectionStatus(message) {
+  $('connectionStatus').textContent = message;
+  connecting = false;
+}
+
 function updateConnUi() {
-  const on = ble.connected;
+  const on = paired;
   const label = charmName || 'charm';
   const btn = $('btnConnect');
   btn.textContent = label;
+  btn.setAttribute('aria-label', (on ? 'Disconnect ' : 'Connect ') + label);
   btn.style.color = on ? hexOf(cfg.body) : '#ffffff';
   const badge = $('modeBadge');
   if (badge) {
     const showVinyl = on ? deviceMode === 1 : playing;
     const showPair = on && deviceMode === 2;
-    const showMap = !on && !playing && mapActive;
+    const showMap = deviceMode === 3 || (!on && !playing && mapActive);
     badge.textContent = showPair ? 'Pairing' : (showVinyl ? 'Vinyl Mode' : (showMap ? 'Vector Map' : 'Idle Pet'));
     badge.classList.toggle('vinyl', showVinyl);
   }
@@ -990,14 +1035,7 @@ if (stageMapCanvas) {
     if (!mapPan.dragging) return;
     mapPan.dragging = false;
     stageMapCanvas.style.cursor = mapActive ? 'grab' : '';
-    if (mapSource === 'live') {
-      clearTimeout(areaLookupTimer);
-      areaLookupTimer = setTimeout(async () => {
-        const ll = worldToLatLon(charmWorld.x + mapPan.targetX, charmWorld.y + mapPan.targetY);
-        const name = await fetchAreaName(ll.lat, ll.lon);
-        if (name && $('mapAreaLabel')) $('mapAreaLabel').textContent = name;
-      }, 750);
-    }
+    // Keep the pin's source visible while panning.
   };
   stageMapCanvas.addEventListener('pointerup', endMapDrag);
   stageMapCanvas.addEventListener('pointercancel', endMapDrag);
@@ -1278,7 +1316,7 @@ function tickHero(now) {
 
   // Render colorful multi-tile organic map behind the charm when zoomed out
   if (stageMapCanvas && stageMapCtx) {
-    if (mapZoom > 0.005) {
+    if (mapZoom > 0.005 && mapLat !== null) {
       const sw = layout.stageW;
       const sh = layout.stageH;
       const mdpr = Math.min(2, window.devicePixelRatio || 1);
@@ -1291,6 +1329,13 @@ function tickHero(now) {
       stageMapCtx.setTransform(mdpr, 0, 0, mdpr, 0, 0);
       const rect = stageMapCanvas.getBoundingClientRect();
       const tiles = prefetchBoundedTiles(charmWorld.x, charmWorld.y, camWx, camWy, sw, sh, pxPerW, 2);
+      const ready = tiles.some(tile => tile.ready && !tile.error);
+      const failed = tiles.some(tile => tile.error);
+      const status = $('mapTileStatus');
+      const text = ready ? (failed ? 'Some map tiles unavailable. Retrying?' : '')
+        : failed ? 'Map tiles unavailable. Check internet access. Retrying?' : 'Loading map?';
+      if (status.textContent !== text) status.textContent = text;
+      status.classList.toggle('hidden', !text);
       drawStageMap(
         stageMapCtx, sw, sh,
         {
@@ -1486,18 +1531,50 @@ btnConnect.addEventListener('click', async () => {
     return;
   }
 
-  if (ble.connected) {
-    await ble.disconnect();
-    updateConnUi();
-    return;
-  }
+  if (connecting) return;
   try {
+    if (ble.connected) {
+      await ble.disconnect();
+      return;
+    }
+    $('connectionStatus').textContent = 'Looking for Charm…';
+    connecting = true;
     await ble.connect();
     if (!ble.isNative) await onDeviceReady();
   } catch (err) {
-    log(err.message);
+    connectionStatus(err.message);
+    if (ble.connected) await ble.disconnect();
   }
 });
+
+// ---- Finder and map controls ----
+const finder = $('finder');
+const beaconCard = $('btnScanCharms').closest('section');
+const cloudCard = $('btnSbSync').closest('section');
+const originalParent = beaconCard.parentElement;
+const nextCard = cloudCard.nextElementSibling;
+function openFinder(first) {
+  finder.append(first, first === beaconCard ? cloudCard : beaconCard);
+  finder.showModal();
+  finder.scrollTop = 0;
+}
+$('btnFind').onclick = () => openFinder(beaconCard);
+$('btnAccount').onclick = () => openFinder(cloudCard);
+finder.onclose = () => {
+  originalParent.insertBefore(beaconCard, nextCard);
+  originalParent.insertBefore(cloudCard, nextCard);
+};
+$('btnCloseFind').onclick = () => finder.close();
+$('btnMap').onclick = () => toggleMapMode();
+$('btnLocate').onclick = () => {
+  finder.close();
+  if (!mapActive) toggleMapMode(true, true);
+  refreshMapLocationAndRoads();
+};
+if (ble.isNative) {
+  $('btnMusic').classList.remove('hidden');
+  $('btnMusic').onclick = () => window.CharmNative.openNotificationAccessSettings();
+}
 
 // ---- Hidden Phone Vinyl Preview Overlay ----
 let phoneVinylRaf = 0;
@@ -1609,6 +1686,7 @@ function getClientToken() {
 
 function promptPairCode(token8) {
   return new Promise((resolve) => {
+    if (finder.open) finder.close();
     const overlay = $('pairOverlay');
     const form = $('pairForm');
     const input = $('pairCodeInput');
@@ -1676,6 +1754,8 @@ function promptPairCode(token8) {
 }
 
 async function onDeviceReady() {
+  connecting = true;
+  $('connectionStatus').textContent = 'Checking pairing…';
   try {
     const info = await ble.readInfo();
     if ($('fwInfo')) $('fwInfo').textContent = `FW v${info.fw} · ${info.coverSize}px · ?dev=1`;
@@ -1703,21 +1783,55 @@ async function onDeviceReady() {
       log('First setup complete: pushed face config & started intro wakeup');
     } else {
       const devCfg = await ble.readConfig();
-      if (devCfg) {
-        cfg = devCfg;
-        syncUi();
-      }
+      if (!devCfg) throw new Error('Could not read settings. Tap the name to reconnect.');
+      cfg = devCfg;
+      saveLocalCfg();
+      syncUi();
     }
+    paired = true;
+    connectedId = info.charmIdHex;
+    mapCapable = info.mapEnabled;
+    cloud.charmRow = null;
+    cloudTraits = null;
+    const field = $('txtTrackCharmId');
+    field.value = info.charmIdHex || '';
+    if (lastKnown && lastKnown.id !== info.charmIdHex) {
+      lastKnown = null;
+      try { localStorage.removeItem('charm.lastKnown'); } catch {}
+    }
+    connectionStatus('Connected · ' + (info.charmIdHex || ble.deviceName));
     updateConnUi();
-    recordBehavior('ble_connect', { firstSetup });
-    if (playing && !ble.isNative) await syncMediaToDevice();
+    refreshMapLocationAndRoads();
+    renderCloudPanel();
+    if (ownsConnected()) {
+      $('ownedCharms').value = connectedId;
+      syncCloudProfile(true);
+    }
+    if (playing && !ble.isNative) syncMediaToDevice().catch(e => log(e.message));
   } catch (err) {
-    log(err.message);
+    connectionStatus(err.message);
+    if (ble.connected) await ble.disconnect();
   }
 }
 
+ble.onConnectionError = connectionStatus;
 ble.onConnected = () => onDeviceReady();
 ble.onDisconnect = () => {
+  if (!$('pairOverlay').classList.contains('hidden')) $('pairCancelBtn').click();
+  if (paired || connecting) connectionStatus('Disconnected · tap name to connect');
+  paired = false;
+  mapCapable = false;
+  connectedId = null;
+  cloud.charmRow = null;
+  clearTimeout(cloudTimer);
+  renderCloudPanel();
+  deviceMode = 0;
+  mapRequest++;
+  if (mapActive && ownedIds.length) locateOwned();
+  else if (mapActive && !showLastKnown()) {
+    mapLat = mapLon = null;
+    $('mapAreaLabel').textContent = 'No Charm location yet · use Find';
+  }
   updateConnUi();
   recordBehavior('ble_disconnect');
 };
@@ -1958,8 +2072,11 @@ function initDevStudio() {
 
   $('btnPairReset')?.addEventListener('click', async () => {
     if (!ble.connected) { log('Connect Charm first to reset pairing'); return; }
-    await ble.resetPairing().catch((e) => log(e.message));
-    log('Pairing & first-setup cleared on Charm');
+    try {
+      await ble.resetPairing();
+      log('Pairing reset requested. Reconnect to pair again.');
+      if (!ble.isNative) await ble.disconnect();
+    } catch (err) { log(err.message); }
   });
 
   initSerialMonitor();
@@ -1976,7 +2093,7 @@ function initDevStudio() {
   $('btnMapGeo').onclick = () => {
     mapLat = null;
     mapLon = null;
-    refreshMapLocationAndRoads({ requestGeo: true, syncBle: ble.connected && mapActive });
+    refreshMapLocationAndRoads();
   };
 
   $('btnMapFetch').onclick = () => {
@@ -1986,7 +2103,7 @@ function initDevStudio() {
       mapLat = la;
       mapLon = lo;
     }
-    refreshMapLocationAndRoads({ requestGeo: false, syncBle: ble.connected && mapActive });
+    refreshMapLocationAndRoads({ requestGeo: false });
   };
 
   $('btnMapFlip').onclick = () => toggleMapMode();
@@ -2307,25 +2424,28 @@ function initBeaconBench() {
   chkSos?.addEventListener('change', pushBeaconFlags);
 
   let activeScan = null;
-  let lastSpotted = null;
   const sightings = new Map();
   const lastCloudPushAt = new Map();
 
   const focusMapOnSighting = (s) => {
     if (!s || !Number.isFinite(s.lat) || !Number.isFinite(s.lon)) return;
-    mapLat = s.lat;
-    mapLon = s.lon;
-    charmWorld = latLonToWorld(s.lat, s.lon);
-    prefetchBoundedTiles(charmWorld.x, charmWorld.y, charmWorld.x, charmWorld.y, layout.stageW, layout.stageH, 1, 2);
-    mapAreaName = `${s.charmIdHex} · ${s.rssi ?? '?'} dBm`;
-    if ($('mapAreaLabel')) $('mapAreaLabel').textContent = mapAreaName;
-    if (!mapActive) toggleMapMode(true);
+    finder.close();
+    followMap = false;
+    if (mapCapable) ble.sendMapMode(false).catch(e => log(e.message));
+    centerMap(s, s.charmIdHex + ' · ' + s.source + ' · ' + s.seenAt);
+    if (!mapActive) toggleMapMode(true, true);
   };
 
   const renderSightings = () => {
     logEl.innerHTML = '';
     for (const s of sightings.values()) {
-      const p = document.createElement('div');
+      const p = document.createElement('button');
+      p.type = 'button';
+      p.className = 'sighting';
+      p.onclick = () => {
+        $('txtTrackCharmId').value = s.charmIdHex;
+        focusMapOnSighting(s);
+      };
       const tags = [s.lost ? 'LOST' : null, s.sos ? 'SOS' : null, s.setupDone ? 'PAIRED' : 'NEW'].filter(Boolean).join(' · ');
       const loc = Number.isFinite(s.lat) ? ` @ ${s.lat.toFixed(4)},${s.lon.toFixed(4)}` : '';
       p.textContent = `${s.charmIdHex} · ${tags} · ${s.rssi ?? '?'} dBm${loc} · ${s.seenAt}`;
@@ -2333,45 +2453,56 @@ function initBeaconBench() {
     }
   };
 
-  if (navigator.bluetooth) {
-    navigator.bluetooth.addEventListener('advertisementreceived', (ev) => {
-      if (!activeScan) return;
-      const raw = ev.manufacturerData?.get(BEACON_COMPANY_ID);
-      if (!raw) return;
-      const parsed = decodeBeacon(raw);
-      if (!parsed) return;
-      const entry = {
-        ...parsed,
-        rssi: ev.rssi,
-        lat: mapLat,
-        lon: mapLon,
-        seenAt: new Date().toTimeString().slice(0, 8),
-      };
-      lastSpotted = entry;
-      sightings.set(parsed.charmIdHex, entry);
-      if ($('txtTrackCharmId') && !$('txtTrackCharmId').value) $('txtTrackCharmId').value = parsed.charmIdHex;
+  let pendingFix;
+  const receive = async (raw, rssi) => {
+    if (!activeScan || !raw) return;
+    const parsed = decodeBeacon(raw);
+    if (!parsed || parsed.version !== 1) return;
+    const session = activeScan;
+    const id = parsed.charmIdHex;
+    const now = Date.now();
+    if (now - (sightings.get(id)?.timestamp || 0) < 5000) return;
+    const entry = { ...parsed, rssi, source: 'Nearby scan', timestamp: now, seenAt: new Date(now).toLocaleString() };
+    sightings.set(id, entry);
+    renderSightings();
+    statusEl.textContent = 'Spotted ' + id + ' · locating phone…';
+    try {
+      pendingFix ??= phoneLocation().finally(() => { pendingFix = null; });
+      const point = await pendingFix;
+      if (session !== activeScan || sightings.get(id) !== entry) return;
+      entry.accuracy = point.accuracy;
+      entry.lat = point.lat;
+      entry.lon = point.lon;
       renderSightings();
-      statusEl.textContent = `Spotted ${parsed.charmIdHex} (${ev.rssi ?? '?'} dBm) without pairing`;
-      if (Number.isFinite(mapLat) && Number.isFinite(mapLon)) {
-        focusMapOnSighting(entry);
-        const nowMs = Date.now();
-        if (cloud.signedIn && nowMs - (lastCloudPushAt.get(parsed.charmIdHex) || 0) > 15000) {
-          lastCloudPushAt.set(parsed.charmIdHex, nowMs);
-          cloud.reportSighting({
-            charmIdHex: parsed.charmIdHex,
-            lat: mapLat,
-            lon: mapLon,
-            rssi: ev.rssi ?? null,
-            flags: parsed.flags,
-          }).catch(() => {});
-        }
+      const field = $('txtTrackCharmId');
+      if (!field.value) field.value = id;
+      statusEl.textContent = 'Spotted ' + id + ' · ±' + point.accuracy + ' m';
+      if (!$('shareSightings').checked) return;
+      if (point.accuracy > 1000) {
+        statusEl.textContent += " ? Fix too coarse to share";
+        return;
       }
-    });
-  }
+      if (!cloud.signedIn) {
+        statusEl.textContent += ' · Sign in to share';
+        return;
+      }
+      if (now - (lastCloudPushAt.get(id) || 0) < 30000) return;
+      lastCloudPushAt.set(id, now);
+      await cloud.reportSighting(entry);
+      if (session !== activeScan) return;
+      statusEl.textContent = 'Sent sighting of ' + id;
+    } catch (err) {
+      if (activeScan === session) statusEl.textContent = 'Spotted ' + id + ' · ' + err.message;
+    }
+  };
+  ble.onBeacon = receive;
+  navigator.bluetooth?.addEventListener('advertisementreceived', ev =>
+    receive(ev.manufacturerData?.get(BEACON_COMPANY_ID), ev.rssi));
 
   $('btnShowSightingMap')?.addEventListener('click', () => {
-    if (!lastSpotted) {
-      statusEl.textContent = 'Scan a nearby Charm first';
+    const lastSpotted = sightings.get($('txtTrackCharmId').value.trim().toLowerCase());
+    if (!Number.isFinite(lastSpotted?.lat)) {
+      statusEl.textContent = 'No fix for this ID yet. Scan nearby or use Cloud lookup.';
       return;
     }
     focusMapOnSighting(lastSpotted);
@@ -2379,10 +2510,13 @@ function initBeaconBench() {
 
   $('btnTrackCharm')?.addEventListener('click', async () => {
     const id = ($('txtTrackCharmId')?.value || '').trim().toLowerCase();
-    if (!id) { statusEl.textContent = 'Enter a Charm ID (e.g. ac:27:6e:81:e7:44)'; return; }
-    if (!cloud.signedIn) { statusEl.textContent = 'Sign in to Supabase to fetch remote sightings'; return; }
+    if (!ownedIds.includes(id)) {
+      statusEl.textContent = 'Sign in with the account linked to this Charm.';
+      return;
+    }
     try {
       const rows = await cloud.fetchSightings(id, 5);
+      if (!ownedIds.includes(id)) return;
       if (!rows.length) { statusEl.textContent = `No cloud sightings yet for ${id}`; return; }
       const top = rows[0];
       const entry = {
@@ -2393,9 +2527,9 @@ function initBeaconBench() {
         lost: Boolean(top.flags & BEACON_FLAG.LOST),
         sos: Boolean(top.flags & BEACON_FLAG.SOS),
         setupDone: Boolean(top.flags & BEACON_FLAG.SETUP),
-        seenAt: new Date(top.seen_at).toTimeString().slice(0, 8),
+        source: 'Cloud report',
+        seenAt: new Date(top.seen_at).toLocaleString(),
       };
-      lastSpotted = entry;
       sightings.set(entry.charmIdHex, entry);
       renderSightings();
       focusMapOnSighting(entry);
@@ -2405,27 +2539,44 @@ function initBeaconBench() {
     }
   });
 
+  function stopScan(message) {
+    try { activeScan?.stop(); } catch {}
+    activeScan = null;
+    $('shareSightings').checked = false;
+    $('btnFind').textContent = 'find';
+    btnScan.textContent = 'Scan Nearby Charms';
+    statusEl.textContent = message;
+  }
+  resetScan = () => {
+    stopScan('Scan stopped');
+    sightings.clear();
+    lastCloudPushAt.clear();
+    renderSightings();
+  };
+  ble.onScanError = stopScan;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && activeScan) stopScan('Scan stopped while app hidden');
+  });
   btnScan.onclick = async () => {
-    if (activeScan) {
-      try { activeScan.stop(); } catch {}
-      activeScan = null;
-      btnScan.textContent = 'Scan Nearby Charms';
-      statusEl.textContent = `Stopped (${sightings.size} charm${sightings.size === 1 ? '' : 's'} seen)`;
-      return;
-    }
-    if (!navigator.bluetooth?.requestLEScan) {
-      statusEl.textContent = 'BLE scan unavailable (enable chrome://flags/#enable-experimental-web-platform-features)';
-      return;
-    }
-    if (mapLat === null || mapLon === null) {
-      refreshMapLocationAndRoads({ requestGeo: true, syncBle: false }).catch(() => {});
-    }
+    if (activeScan) return stopScan('Stopped · ' + sightings.size + ' seen');
     try {
-      activeScan = await navigator.bluetooth.requestLEScan({ acceptAllAdvertisements: true });
+      if (ble.isNative && window.CharmNative.startBeaconScan) {
+        activeScan = { stop: () => window.CharmNative.stopBeaconScan() };
+        window.CharmNative.startBeaconScan();
+      } else if (navigator.bluetooth?.requestLEScan) {
+        activeScan = await navigator.bluetooth.requestLEScan({
+          filters: [{ manufacturerData: [{ companyIdentifier: BEACON_COMPANY_ID, dataPrefix: new Uint8Array([67, 72, 1]) }] }],
+          keepRepeatedDevices: true,
+        });
+      } else {
+        statusEl.textContent = 'Nearby scans unavailable here. Use the Android app or connect by tapping the name.';
+        return;
+      }
+      $('btnFind').textContent = 'scanning';
       btnScan.textContent = 'Stop Scan';
-      statusEl.textContent = 'Scanning for nearby Charm beacons (no pairing needed)...';
+      statusEl.textContent = 'Scanning · connected Charms may stop advertising';
     } catch (err) {
-      statusEl.textContent = err.message || 'Scan cancelled';
+      stopScan(err.message || 'Scan cancelled');
     }
   };
 }
@@ -2565,6 +2716,19 @@ function renderCloudPanel() {
   if ($('txtSbKey') && !$('txtSbKey').value) $('txtSbKey').value = cloud.anonKey;
 
   const signedIn = cloud.signedIn;
+  $("collectBehavior").checked = signedIn && behaviorEnabled();
+  $("collectBehavior").disabled = !signedIn;
+  $('btnAccount').textContent = signedIn ? 'account' : 'sign in';
+  $('cloudSetup').classList.toggle('hidden', signedIn);
+  $('btnLink').classList.toggle('hidden', !signedIn || !connectedId || ownsConnected());
+  $('btnSbSync').classList.toggle('hidden', !ownsConnected());
+  $('ownedCharms').classList.toggle('hidden', !ownedIds.length);
+  $('btnFindOwned').classList.toggle('hidden', !ownedIds.length);
+  $('linkStatus').textContent = !signedIn ? 'Pair your Charm and sign in to link it to your account.'
+    : ownsConnected() ? 'Linked · ' + connectedId + '. Connected location sync is active.'
+    : connectedId ? 'Link ' + connectedId + ' permanently and sync settings and connected locations. Only the first account can claim it.'
+    : paired ? 'Update the firmware to link this Charm.'
+    : 'Tap the Charm name to pair a device.';
   $('sbAuthRow')?.classList.toggle('hidden', signedIn);
   $('btnSbSignIn')?.classList.toggle('hidden', signedIn);
   $('btnSbSignUp')?.classList.toggle('hidden', signedIn);
@@ -2576,7 +2740,7 @@ function renderCloudPanel() {
     } else if (!signedIn) {
       $('sbStatus').textContent = 'Ready · sign in to sync profile & places';
     } else {
-      $('sbStatus').textContent = `Synced as ${cloud.userEmail || cloud.userId}`;
+      $('sbStatus').textContent = `Signed in as ${cloud.userEmail || cloud.userId}`;
     }
   }
 
@@ -2619,37 +2783,44 @@ function renderCloudPlaces(places) {
 }
 
 async function refreshCloudInsights() {
-  if (!cloud.signedIn) return;
+  if (!ownsConnected() || cloud.charmRow?.device_id !== connectedId) return;
+  const row = cloud.charmRow;
   const [events, places] = await Promise.all([
     cloud.fetchRecentEvents(cloud.charmRow?.id, 50),
     cloud.fetchPlaces(cloud.charmRow?.id, 15),
   ]);
+  if (row !== cloud.charmRow) return;
   cloudTraits = computeAdaptiveTraits(events, places.length, cloudTraits);
   renderCloudPanel();
   renderCloudPlaces(places);
 }
 
 async function syncCloudProfile(pullFirst = false) {
-  if (!cloud.signedIn) return;
+  if (!ownsConnected()) return;
+  const id = connectedId;
+  const user = cloud.userId;
   try {
     if (pullFirst) {
-      const remote = await cloud.fetchCharm('primary');
+      const before = JSON.stringify(cfg);
+      const remote = await cloud.fetchCharm(id);
+      if (connectedId !== id || user !== cloud.userId) return;
       if (remote) {
         if (remote.name && remote.name !== charmName) {
           charmName = remote.name;
           try { localStorage.setItem('charm.name.v1', charmName); } catch {}
         }
-        if (remote.config && typeof remote.config === 'object' && Array.isArray(remote.config.body)) {
+        if (before === JSON.stringify(cfg) && remote.config && typeof remote.config === 'object' && Array.isArray(remote.config.body)) {
           cfg = { ...defaultConfig(), ...remote.config };
           saveLocalCfg();
           syncUi();
           if (ble.connected) ble.writeConfig(cfg).catch(() => {});
         }
         if (remote.traits) cloudTraits = remote.traits;
+        updateConnUi();
       }
     }
     await cloud.upsertCharm({
-      deviceId: 'primary',
+      deviceId: id,
       name: charmName || 'charm',
       config: cfg,
       traits: cloudTraits,
@@ -2662,76 +2833,156 @@ async function syncCloudProfile(pullFirst = false) {
 }
 
 function scheduleCloudSync() {
-  if (!cloud.signedIn) return;
+  if (!ownsConnected()) return;
   clearTimeout(cloudTimer);
   cloudTimer = setTimeout(() => { syncCloudProfile(false); }, 1200);
 }
 
 function recordBehavior(eventType, payload = {}) {
-  if (!cloud.signedIn) return;
-  cloud.logEvent(cloud.charmRow?.id, eventType, payload)
-    .then(() => refreshCloudInsights())
-    .then(() => {
-      if (cloudTraits && cfg.expr === EXPR_AUTO && cloudTraits.suggestedEnergy !== cfg.energy) {
-        cfg.energy = cloudTraits.suggestedEnergy;
-        syncUi();
-        if (ble.connected) ble.writeConfig(cfg).catch(() => {});
-      }
-      scheduleCloudSync();
-    })
-    .catch(() => {});
+  if (!ownsConnected() || !behaviorEnabled() || cloud.charmRow?.device_id !== connectedId) return;
+  const key = cloud.userId + ':' + connectedId + ':' + eventType;
+  const now = Date.now();
+  if (now - (lastBehaviorAt.get(key) || 0) < 2000) return;
+  lastBehaviorAt.set(key, now);
+  const row = cloud.charmRow;
+  // Retain event categories and numeric controls, without track names or other text.
+  const clean = Object.fromEntries(Object.entries(payload).filter(([, v]) => typeof v === 'number'));
+  cloud.logEvent(row.id, eventType, clean).then(() => {
+    if (row !== cloud.charmRow) return;
+    clearTimeout(insightsTimer);
+    insightsTimer = setTimeout(() => refreshCloudInsights().catch(e => log(e.message)), 3000);
+  }).catch(e => log(e.message));
 }
 
-let cloudUiReady = false;
-async function initCloudSync() {
-  await cloud.loadEnv();
-  if (!cloudUiReady) {
-    cloudUiReady = true;
-    $('btnSbSaveCfg')?.addEventListener('click', () => {
-      cloud.saveLocalConfig($('txtSbUrl')?.value || '', $('txtSbKey')?.value || '');
-      renderCloudPanel();
-    });
-    $('btnSbSignIn')?.addEventListener('click', async () => {
-      try {
-        cloud.saveLocalConfig($('txtSbUrl')?.value || cloud.url, $('txtSbKey')?.value || cloud.anonKey);
-        await cloud.signIn($('txtSbEmail')?.value.trim() || '', $('txtSbPass')?.value || '');
-        await syncCloudProfile(true);
-        renderCloudPanel();
-      } catch (e) {
-        if ($('sbStatus')) $('sbStatus').textContent = e.message;
-      }
-    });
-    $('btnSbSignUp')?.addEventListener('click', async () => {
-      try {
-        cloud.saveLocalConfig($('txtSbUrl')?.value || cloud.url, $('txtSbKey')?.value || cloud.anonKey);
-        const res = await cloud.signUp($('txtSbEmail')?.value.trim() || '', $('txtSbPass')?.value || '');
-        if (res.access_token) {
-          await syncCloudProfile(false);
-        } else if ($('sbStatus')) {
-          $('sbStatus').textContent = 'Check your email to confirm sign up, then Sign In.';
-        }
-        renderCloudPanel();
-      } catch (e) {
-        if ($('sbStatus')) $('sbStatus').textContent = e.message;
-      }
-    });
-    $('btnSbSignOut')?.addEventListener('click', async () => {
-      await cloud.signOut();
-      cloudTraits = null;
-      renderCloudPanel();
-      renderCloudPlaces([]);
-    });
-    $('btnSbSync')?.addEventListener('click', () => syncCloudProfile(true));
+async function locateOwned() {
+  followMap = !paired;
+  const id = $('ownedCharms').value;
+  if (!ownedIds.includes(id)) return;
+  if (mapCapable) ble.sendMapMode(false).catch(e => log(e.message));
+  const generation = ++mapRequest;
+  const local = lastKnown?.id === id ? lastKnown : null;
+  $('mapAreaLabel').textContent = 'Checking sightings…';
+  mapLat = mapLon = null;
+  try {
+    const [report] = await cloud.fetchSightings(id, 1);
+    if (generation !== mapRequest || !ownedIds.includes(id)) return;
+    if (report && (!local || Date.parse(report.seen_at) > local.timestamp)) {
+      centerMap(report, id + ' · Cloud report · ' + new Date(report.seen_at).toLocaleString());
+    } else if (local) showLastKnown();
+    else $('mapAreaLabel').textContent = 'No sightings yet for ' + id;
+  } catch (err) {
+    if (generation !== mapRequest) return;
+    if (local) showLastKnown();
+    else $('mapAreaLabel').textContent = err.message;
   }
+}
+
+async function loadAccount() {
+  const generation = ++accountGeneration;
   renderCloudPanel();
-  if (cloud.signedIn) {
-    await syncCloudProfile(true);
-    if (mapLat !== null && mapLon !== null) {
-      cloud.recordPlace(cloud.charmRow?.id, { lat: mapLat, lon: mapLon, areaName: mapAreaName })
-        .then(() => refreshCloudInsights())
-        .catch(() => {});
+  if (!cloud.signedIn) return;
+  try {
+    const ids = await cloud.ownedIds();
+    if (generation !== accountGeneration) return;
+    ownedIds = ids;
+    const select = $('ownedCharms');
+    select.replaceChildren(...ids.map(id => new Option(id, id)));
+    const preferred = connectedId || lastKnown?.id;
+    if (ids.includes(preferred)) select.value = preferred;
+    if (!paired && select.value) $('txtTrackCharmId').value = select.value;
+    renderCloudPanel();
+    if (ownsConnected()) {
+      await syncCloudProfile(true);
+      refreshMapLocationAndRoads();
+    }
+  } catch (err) {
+    $('sbStatus').textContent = err.message;
+  }
+}
+
+async function initCloudSync() {
+  $('collectBehavior').onchange = () => {
+    if (!cloud.signedIn) return;
+    try { localStorage.setItem('charm.behavior.' + cloud.userId, $('collectBehavior').checked ? '1' : '0'); } catch {}
+    if (!$('collectBehavior').checked) clearTimeout(insightsTimer);
+  };
+  $('btnLink').onclick = async () => {
+    if (!cloud.signedIn || !paired || !connectedId) return;
+    const user = cloud.userId;
+    $('btnLink').disabled = true;
+    $('linkStatus').textContent = 'Checking device ownership…';
+    try {
+      const info = await ble.readInfo(true);
+      if (!paired || info.charmIdHex !== connectedId || user !== cloud.userId) throw new Error('Connection changed. Try again.');
+      const id = await cloud.claimCharm(info.claimSecret);
+      if (id !== info.charmIdHex) throw new Error('Invalid device identity');
+      await loadAccount();
+    } catch (err) {
+      $('linkStatus').textContent = err.message;
+    } finally {
+      $('btnLink').disabled = false;
+    }
+  };
+  $('btnFindOwned').onclick = () => {
+    finder.close();
+    if (!mapActive) toggleMapMode(true, true);
+    locateOwned();
+  };
+  $('btnSbSaveCfg').onclick = () => {
+    try {
+      cloud.saveLocalConfig($('txtSbUrl').value, $('txtSbKey').value);
+      renderCloudPanel();
+    } catch (err) { $('sbStatus').textContent = err.message; }
+  };
+  async function login(register) {
+    $('btnSbSignIn').disabled = $('btnSbSignUp').disabled = true;
+    try {
+      cloud.saveLocalConfig($('txtSbUrl').value || cloud.url, $('txtSbKey').value || cloud.anonKey);
+      const email = $('txtSbEmail').value.trim();
+      const password = $('txtSbPass').value;
+      const result = register ? await cloud.signUp(email, password) : await cloud.signIn(email, password);
+      $('txtSbPass').value = '';
+      if (result.access_token) await loadAccount();
+      else $('sbStatus').textContent = 'Confirm your email, then sign in.';
+    } catch (err) {
+      $('sbStatus').textContent = err.message;
+    } finally {
+      $('btnSbSignIn').disabled = $('btnSbSignUp').disabled = false;
     }
   }
+  $('btnSbSignIn').onclick = () => login(false);
+  $('btnSbSignUp').onclick = () => login(true);
+  $('btnSbSignOut').onclick = async () => {
+    clearTimeout(cloudTimer);
+    clearTimeout(insightsTimer);
+    lastBehaviorAt.clear();
+    accountGeneration++;
+    ownedIds = [];
+    cloudTraits = null;
+    $('shareSightings').checked = false;
+    $('ownedCharms').replaceChildren();
+    $('txtTrackCharmId').value = connectedId || '';
+    resetScan();
+    $('txtSbEmail').value = '';
+    $('txtMapLat').value = $('txtMapLon').value = '';
+    mapAreaName = 'nearby';
+    $('mapAreaLabel').textContent = '';
+    lastKnown = null;
+    try { localStorage.removeItem('charm.lastKnown'); } catch {}
+    mapRequest++;
+    mapLat = mapLon = null;
+    if (mapActive) toggleMapMode(false);
+    await cloud.signOut();
+    renderCloudPanel();
+    renderCloudPlaces([]);
+  };
+  $('btnSbSync').onclick = () => syncCloudProfile(true);
+  $('txtSbPass').onkeydown = e => {
+    if (e.key === 'Enter' && !$('btnSbSignIn').disabled) login(false);
+  };
+  await cloud.loadEnv();
+  $('cloudSetup').open = !cloud.configured;
+  await loadAccount();
 }
 
 // ---- Boot ----
@@ -2767,5 +3018,6 @@ if (shouldShowHome) {
 document.fonts?.ready.then(() => {
   if (isDevMode && $('txtTitle')) updateRingFromInputs($('txtTitle').value, $('txtArtist').value);
 });
-refreshMapLocationAndRoads({ requestGeo: true, syncBle: false });
+initBeaconBench();
+if (lastKnown?.id) $('txtTrackCharmId').value = lastKnown.id;
 requestAnimationFrame(tickHero);

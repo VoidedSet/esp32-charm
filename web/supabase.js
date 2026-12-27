@@ -18,13 +18,6 @@ function haversineMeters(lat1, lon1, lat2, lon2) {
  * Derive adaptive pet personality traits from recent interaction events and places visited.
  */
 export function computeAdaptiveTraits(events = [], placesCount = 0, prevTraits = null) {
-  const base = prevTraits || {
-    playfulness: 40,
-    musicAffinity: 35,
-    explorer: 20,
-    interactionCount: 0,
-    suggestedEnergy: 1,
-  };
   let playEvents = 0;
   let musicEvents = 0;
   for (const ev of events) {
@@ -35,7 +28,7 @@ export function computeAdaptiveTraits(events = [], placesCount = 0, prevTraits =
       musicEvents++;
     }
   }
-  const interactionCount = Math.max(base.interactionCount || 0, events.length);
+  const interactionCount = events.length;
   const playfulness = clamp(Math.round(35 + playEvents * 4), 10, 100);
   const musicAffinity = clamp(Math.round(30 + musicEvents * 7), 10, 100);
   const explorer = clamp(Math.round(15 + placesCount * 12), 10, 100);
@@ -65,7 +58,10 @@ export class CharmCloud {
   }
 
   saveLocalConfig(url, anonKey) {
-    this.url = String(url || '').trim().replace(/\/+$/, '');
+    const next = String(url || '').trim().replace(/\/+$/, '');
+    if (next && !/^https:\/\/[^/?#@]+$/i.test(next)) throw new Error('Enter the HTTPS project URL');
+    if (next !== this.url || anonKey !== this.anonKey) this.clearSession();
+    this.url = next;
     this.anonKey = String(anonKey || '').trim();
     try {
       localStorage.setItem(LS_CFG, JSON.stringify({ url: this.url, anonKey: this.anonKey }));
@@ -164,15 +160,22 @@ export class CharmCloud {
       this.clearSession();
       throw new Error('Supabase session expired; sign in again');
     }
-    const data = await this.authReq('token?grant_type=refresh_token', {
-      refresh_token: this.session.refresh_token,
-    });
-    this.saveSession(data);
+    const session = this.session;
+    if (!this.refresh || this.refresh.session !== session) {
+      this.refresh = { session, task: this.authReq('token?grant_type=refresh_token', {
+        refresh_token: session.refresh_token,
+      }).finally(() => { if (this.refresh?.session === session) this.refresh = null; }) };
+    }
+    const data = await this.refresh.task;
+    if (this.session === session) this.saveSession(data);
+    else if (this.session?.access_token !== data.access_token) throw new Error('Account changed');
     return this.session.access_token;
   }
 
   async rest(path, { method = 'GET', body = null, prefer = '' } = {}) {
+    const user = this.userId;
     const token = await this.ensureSession();
+    if (user !== this.userId) throw new Error("Account changed");
     if (!token) throw new Error('Not signed in');
     const headers = {
       apikey: this.anonKey,
@@ -185,6 +188,7 @@ export class CharmCloud {
       headers,
       body: body ? JSON.stringify(body) : undefined,
     });
+    if (user !== this.userId) throw new Error("Account changed");
     if (res.status === 204) return null;
     const text = await res.text();
     const data = text ? JSON.parse(text) : null;
@@ -194,7 +198,17 @@ export class CharmCloud {
     return data;
   }
 
-  async fetchCharm(deviceId = 'primary') {
+  async ownedIds() {
+    const rows = await this.rest('charm_claims?select=device_id&order=claimed_at.desc');
+    return rows.map(row => row.device_id);
+  }
+
+  async claimCharm(secret) {
+    if (!/^[a-f0-9]{32}$/.test(secret || '')) throw new Error('Update Charm firmware and pair again to link.');
+    return this.rest('rpc/claim_charm', { method: 'POST', body: { p_secret: secret } });
+  }
+
+  async fetchCharm(deviceId) {
     if (!this.signedIn || !this.userId) return null;
     const rows = await this.rest(
       `charms?user_id=eq.${encodeURIComponent(this.userId)}&device_id=eq.${encodeURIComponent(deviceId)}&select=*`,
@@ -203,7 +217,7 @@ export class CharmCloud {
     return this.charmRow;
   }
 
-  async upsertCharm({ deviceId = 'primary', name = 'charm', config = {}, traits = null } = {}) {
+  async upsertCharm({ deviceId, name = 'charm', config = {}, traits = null } = {}) {
     if (!this.signedIn || !this.userId) return null;
     const now = new Date().toISOString();
     await this.rest('profiles?on_conflict=id', {
@@ -298,28 +312,18 @@ export class CharmCloud {
     return Array.isArray(rows) ? rows[0] : null;
   }
 
-  async reportSighting({ charmIdHex, lat, lon, rssi = null, flags = 0 }) {
+  async reportSighting({ charmIdHex, lat, lon, rssi = null, flags = 0, accuracy = null }) {
     if (!this.signedIn || !charmIdHex || !Number.isFinite(lat) || !Number.isFinite(lon)) return null;
-    const rows = await this.rest('charm_sightings', {
+    await this.rest('rpc/report_sighting', {
       method: 'POST',
-      prefer: 'return=representation',
-      body: {
-        charm_id_hex: charmIdHex.toLowerCase(),
-        lat,
-        lon,
-        rssi,
-        flags,
-        reporter_id: this.userId,
-        seen_at: new Date().toISOString(),
-      },
+      body: { p_device_id: charmIdHex.toLowerCase(), p_lat: lat, p_lon: lon, p_rssi: rssi, p_flags: flags, p_accuracy_m: accuracy },
     });
-    return Array.isArray(rows) ? rows[0] : null;
   }
 
   async fetchSightings(charmIdHex, limit = 10) {
     if (!this.signedIn || !charmIdHex) return [];
     const rows = await this.rest(
-      `charm_sightings?charm_id_hex=eq.${encodeURIComponent(charmIdHex.toLowerCase())}&order=seen_at.desc&limit=${limit}&select=*`,
+      `charm_sightings?charm_id_hex=eq.${encodeURIComponent(charmIdHex.toLowerCase())}&order=seen_at.desc&limit=${limit}&select=charm_id_hex,lat,lon,rssi,flags,seen_at,accuracy_m`,
     );
     return Array.isArray(rows) ? rows : [];
   }

@@ -1,7 +1,6 @@
 # Implementation Plan — ESP32-C3 Round-Display Charm
 
-Pocket charm: Seeed XIAO ESP32-C3 + GC9A01 240×240 round TFT, no sensors/buttons.
-Two automatic modes driven only by BLE: **Idle Pet** (animated eyes) and **Vinyl Now-Playing**.
+This is the original design plan. For current setup use [the README](../README.md), [the BLE protocol](PROTOCOL.md) and [account and location setup](ACCOUNTS.md).
 
 ## 0. Reference & licensing decision
 
@@ -14,7 +13,27 @@ a sprite/framebuffer approach to avoid flicker. Everything here (engine, tables,
 web app) is an independent implementation. If the author grants written permission, a
 closer port could be revisited. All MPU6050 / MAX4466 / DS18B20 concepts are simply absent.
 
-## 1. Architecture
+## 1. Current architecture
+
+The browser and Android WebView share the same UI. The browser uses Web Bluetooth. Android supplies native GATT, foreground beacon scanning and media sessions. Both clients use the same Supabase project for accounts, claims and sightings.
+
+The device accepts one BLE connection. The main loop prioritizes pairing, map, vinyl and idle in that order. Vinyl needs a playback heartbeat within 45 seconds. A circular wipe transitions between modes.
+
+## 2. Display memory
+
+The 240×240 RGB565 framebuffer needs 115,200 bytes. Cover art uses two 28,800-byte buffers. The monochrome 1024×24 text strip uses two 3,072-byte buffers. Vector maps use two 4,096-byte buffers. Additional memory is needed for BLE, lookup tables, stacks and other state. Check serial heap logs on the physical board.
+
+The main loop verifies Fletcher-16 and lengths before activating received data. The vinyl renderer rotates the cover and text together. The vector renderer draws the received roads and pin. The eye engine handles 100 colorways, four pupil shapes, 50 expressions and 20 effects.
+
+## 3. Verification
+
+Build with `pio run -d firmware`. Run `node --test web/test/*.test.mjs`. CI builds the Android debug APK with JDK 17 and Gradle 8.9. See [account setup](ACCOUNTS.md) for the database tests and the two-phone check.
+
+## Original design notes (historical)
+
+The following pre-implementation estimates and mode descriptions are retained for reference. They predate the 24-pixel text ring, pairing and map support.
+
+### 1. Architecture
 
 ```
  Phone browser (static page, Web Bluetooth)          XIAO ESP32-C3
@@ -28,12 +47,12 @@ closer port could be revisited. All MPU6050 / MAX4466 / DS18B20 concepts are sim
                                                  └─────────────────────────────┘
 ```
 
-### Mode logic (firmware `main.cpp`)
+#### Mode logic (firmware `main.cpp`)
 - `vinyl wanted = connected && playing && (last playback msg < 45 s ago)`.
 - Otherwise **Idle Pet** (default at boot, on disconnect, on pause, on heartbeat timeout).
 - Transitions use a circular iris-wipe (`reveal` radius) – no extra buffers.
 
-## 2. Memory budget (400 KB SRAM, no PSRAM)
+### 2. Memory budget (400 KB SRAM, no PSRAM)
 
 | Item | Bytes | Notes |
 |---|---|---|
@@ -54,7 +73,7 @@ Rules that avoid fragmentation and WDT resets:
 5. NVS writes are debounced (2 s) and happen in the main loop.
 6. `Serial` TX timeout 0 – never blocks when no USB host is attached.
 
-## 3. Vinyl renderer (all in SRAM, no sprite rotation library)
+### 3. Vinyl renderer (all in SRAM, no sprite rotation library)
 
 - **Centre cover**: 120×120 RGB565 sprite, circular crop r=59, rotated clockwise by
   inverse mapping with 16.16 fixed-point row stepping (≈11 k px/frame, no per-pixel mult).
@@ -66,18 +85,18 @@ Rules that avoid fragmentation and WDT resets:
   sin/cos LUT. 1024 columns oversample the arc so no holes appear.
 - Target ≈ 30 fps (render ≈ 6–8 ms, SPI push 40 MHz ≈ 23 ms).
 
-## 4. Idle Pet renderer
+### 4. Idle Pet renderer
 
 Replicated from `nadellasripad11/starboy-diy` with external sensor code (MPU6050, MAX4466, DS18B20, backlight PWM) stripped:
 - 100 weighted colorways × 4 pupil shapes (`dot`, `circle`, `cat`, `acorn`) with seed-based weighted rolling on first boot or `OP_REROLL`.
 - Rotated oval scan-line renderer (`ellSpan`), pivot-squash blinking, brow slant cuts, parabolic smile cheek cut, 50 parametric expressions, weighted idle micro-expression cycling, saccades, doze/sleep/REM-dream progression, and all 20 rare special effects (`rainbow`, `hearts`, `stars`, `glitch`, `matrix`, `spiral`, `loading`, `error`, `derp`, `smug`, `cry`, `laugh`, `shocked`, `dead`, `galaxy`, `heartbeat`, `fire`, `hypno`, `starfield`, `rgb glitch`).
 
-## 5. BLE protocol (see `docs/PROTOCOL.md`)
+### 5. BLE protocol (see `docs/PROTOCOL.md`)
 
 One service, 5 characteristics: `CONFIG` (r/w 16 B), `CONTROL` (w), `DATA` (w-no-rsp chunks),
 `STATUS` (notify), `INFO` (r). Cover ≈ 28.8 KB → ~180 chunks, typically 1.5–5 s.
 
-## 6. Web app (`web/`, zero build, zero install)
+### 6. Web app (`web/`, zero build, zero install)
 
 `index.html` + ES modules. Sources: **Spotify Web API (PKCE, user's own client ID)** and
 **manual** (title/artist/image/play-pause). Pipeline: image → canvas → 120×120 → RGB565
@@ -89,14 +108,14 @@ UI: colour presets/pickers, shape, expression grid (live preview on device), ene
 > Chrome/Edge on Android and desktop; iOS needs a Web-Bluetooth browser (e.g. Bluefy). The
 > page must stay open (screen wake-lock is requested) while bridging.
 
-## 7. Milestones / commits
+### 7. Milestones / commits
 
 1. `docs`: plan, protocol, wiring, licensing note
 2. `firmware`: project, display, framebuffer, eye engine, vinyl renderer, BLE, main — builds clean
 3. `web`: protocol/imaging libs + node tests, UI, Spotify/manual sources
 4. `docs`: README, build/flash/test guides
 
-## 8. Verification
+### 8. Verification
 
 - `pio run` compiles; report flash/RAM usage.
 - `node --test web/test` – protocol, Fletcher-16, RGB565, dominant colour, ring packing,

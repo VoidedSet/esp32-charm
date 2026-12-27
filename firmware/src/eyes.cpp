@@ -278,12 +278,16 @@ void EyeEngine::begin(FrameBuf* fb, const CharmConfig& cfg, uint32_t now, uint32
 }
 
 void EyeEngine::setConfig(const CharmConfig& c) {
+  const bool expressionChanged = c.expr != cfg_.expr;
   cfg_ = c;
   if (cfg_.shape > 3) cfg_.shape = SHAPE_CIRCLE;
   if (cfg_.energy > 2) cfg_.energy = 1;
   cBody_ = fb_->rgb(cfg_.body[0], cfg_.body[1], cfg_.body[2]);
   cPupL_ = fb_->rgb(cfg_.pupL[0], cfg_.pupL[1], cfg_.pupL[2]);
   cPupR_ = fb_->rgb(cfg_.pupR[0], cfg_.pupR[1], cfg_.pupR[2]);
+  if (expressionChanged && !waitingForSetup_ && curState_ != S_INTRO_WAKEUP) {
+    resumeIdle(0);
+  }
 }
 
 void EyeEngine::setTarget(uint8_t idx) {
@@ -313,31 +317,48 @@ void EyeEngine::setTarget(uint8_t idx) {
 }
 
 void EyeEngine::setState(StarState s) {
-  if (curState_ == s) return;
   curState_ = s;
   stateMs_ = now_;
   rarePhase_ = 0;
+  blinking_ = false;
+  eyeT_.fx = 0;
+  eyeT_.fxP = 0;
+  if (s == S_SLEEP) setTarget(16);
+}
+
+void EyeEngine::resumeIdle(uint8_t autoExpression) {
+  setState(S_IDLE);
+  poseId_ = chainId_ = EXPR_AUTO;
+  dozeLevel_ = 0;
+  noddedOff_ = false;
+  lastInteract_ = idleSubMs_ = lastSaccade_ = lastBlink_ = now_;
+  nextBlink_ = 1300 + rnd(2000);
+  setTarget(cfg_.expr == EXPR_AUTO ? autoExpression : cfg_.expr);
 }
 
 void EyeEngine::pose(uint8_t id, uint32_t holdMs, uint8_t chainId, uint32_t chainHold) {
-  if (id >= EXPR_COUNT) return;
+  if (waitingForSetup_ || id >= EXPR_COUNT) return;
+  resumeIdle(0);
+  if (!holdMs) return;
   poseId_ = id;
   poseUntil_ = now_ + holdMs;
-  chainId_ = chainId;
+  chainId_ = chainHold && chainId < EXPR_COUNT ? chainId : EXPR_AUTO;
   chainHold_ = chainHold;
-  poke();
   setTarget(id);
 }
 
 void EyeEngine::triggerRare(uint8_t rareIdx) {
-  if (rareIdx >= RARE_COUNT) return;
-  poke();
-  poseId_ = EXPR_AUTO;
+  if (waitingForSetup_ || rareIdx >= RARE_COUNT) return;
+  resumeIdle(0);
+  lastRarePick_ = rareIdx;
+  lastRareCheck_ = now_;
+  // Replaying the same effect starts a fresh lifetime.
   setState((StarState)(S_RARE_RAINBOW + rareIdx));
   setupRareTarget(curState_);
 }
 
 void EyeEngine::startIntroWakeup() {
+  waitingForSetup_ = false;
   lastInteract_ = now_;
   dozeLevel_ = 0;
   poseId_ = EXPR_AUTO;
@@ -349,6 +370,7 @@ void EyeEngine::startIntroWakeup() {
 }
 
 void EyeEngine::startWaitingForSetup() {
+  waitingForSetup_ = true;
   lastInteract_ = now_;
   dozeLevel_ = 1.0f;
   poseId_ = EXPR_AUTO;
@@ -360,21 +382,22 @@ void EyeEngine::startWaitingForSetup() {
 }
 
 void EyeEngine::poke() {
+  if (waitingForSetup_) return;
   lastInteract_ = now_;
   dozeLevel_ = 0;
-  if (curState_ == S_DOZE || curState_ == S_MICROSLEEP || curState_ == S_SLEEP || curState_ == S_DREAMING) {
-    setState(S_IDLE);
-    setTarget(45);
-  }
+  if (dozing() || sleeping()) resumeIdle(45);
 }
 
 void EyeEngine::react(Reaction r) {
+  // Background notifications should not cut off the first wake sequence.
+  if (curState_ == S_INTRO_WAKEUP && r != R_WAKE &&
+      now_ - stateMs_ < 4500) return;
   switch (r) {
-    case R_CONNECT:     pose(46, 1200, 10, 1500); break;
-    case R_DISCONNECT:  pose(14, 1500, 0, 0); break;
+    case R_CONNECT:     pose(2, 750, 46, 1500); break;
+    case R_DISCONNECT:  pose(14, 1200, 26, 1000); break;
     case R_WAKE:        pose(45, 900, 46, 1200); break;
     case R_MUSIC_START: pose(20, 1400); break;
-    case R_MUSIC_STOP:  pose(38, 1600, 0, 0); break;
+    case R_MUSIC_STOP:  pose(38, 1200, 10, 1000); break;
   }
 }
 
@@ -384,8 +407,7 @@ void EyeEngine::checkRare() {
   if (rnd(100) >= 40) return;
   uint8_t pick = (uint8_t)rnd(lastRarePick_ < RARE_COUNT ? RARE_COUNT - 1 : RARE_COUNT);
   if (lastRarePick_ < RARE_COUNT && pick >= lastRarePick_) pick++;
-  lastRarePick_ = pick;
-  setState((StarState)(S_RARE_RAINBOW + pick));
+  triggerRare(pick);
 }
 
 void EyeEngine::setupRareTarget(StarState s) {
@@ -421,27 +443,28 @@ void EyeEngine::update(uint32_t now, float dt) {
   now_ = now;
   floatT_ += dt;
   if (floatT_ > 628.3185f) floatT_ -= 628.3185f;
-  const uint32_t age = now - stateMs_;
-  const uint32_t idle = now - lastInteract_;
   const float tempo = TEMPO[cfg_.energy];
   const float frameScale = clampf(dt * 30.0f, 0.25f, 4.0f);
   const bool autoMode = (cfg_.expr == EXPR_AUTO);
 
   // Temporary pose expiry / chain
-  if (poseId_ != EXPR_AUTO && now >= poseUntil_) {
+  // Signed deltas handle millis() rollover. A long-hidden pose chain should
+  // not start its second step after returning from vinyl or the map.
+  if (poseId_ != EXPR_AUTO && (int32_t)(now - poseUntil_) >= 0) {
     if (chainId_ != EXPR_AUTO) {
       uint8_t id = chainId_; uint32_t h = chainHold_;
       chainId_ = EXPR_AUTO;
-      poseId_ = id; poseUntil_ = now + h;
+      poseId_ = id; poseUntil_ += h;
       setTarget(id);
-    } else {
-      poseId_ = EXPR_AUTO;
-      setTarget(autoMode ? 0 : cfg_.expr);
     }
+    if ((int32_t)(now - poseUntil_) >= 0) resumeIdle(0);
   }
 
+  const uint32_t idle = now - lastInteract_;
   // Locked expression mode overrides auto state machine (unless playing intro or rare FX)
-  if (!autoMode && poseId_ == EXPR_AUTO && curState_ != S_INTRO_WAKEUP && curState_ < S_RARE_RAINBOW) {
+  if (waitingForSetup_) {
+    // Keep closed eyes even if pairing was reset with a locked expression.
+  } else if (!autoMode && poseId_ == EXPR_AUTO && curState_ < S_INTRO_WAKEUP) {
     if (curState_ != S_IDLE) setState(S_IDLE);
     setTarget(cfg_.expr < EXPR_COUNT ? cfg_.expr : 0);
   } else if (curState_ < S_INTRO_WAKEUP) {
@@ -450,20 +473,24 @@ void EyeEngine::update(uint32_t now, float dt) {
       case S_DOZE:
         dozeLevel_ = fminf(1.0f, dozeLevel_ + 0.002f * frameScale);
         if (SLEEP_MS[cfg_.energy] && idle > SLEEP_MS[cfg_.energy]) setState(S_SLEEP);
+        else if (!noddedOff_ && dozeLevel_ > 0.6f) {
+          noddedOff_ = true;
+          setState(S_MICROSLEEP);
+        }
         break;
       case S_MICROSLEEP:
-        if (age > 1500) setState(S_DOZE);
+        if (now - stateMs_ > 1500) setState(S_DOZE);
         break;
       case S_SLEEP:
         if (rnd(500) == 0) setState(S_DREAMING);
         break;
       case S_DREAMING:
-        if (age > 6000) setState(S_SLEEP);
+        if (now - stateMs_ > 6000) setState(S_SLEEP);
         break;
       case S_IDLE:
         if (poseId_ == EXPR_AUTO) {
           if (DOZE_MS[cfg_.energy] && idle > DOZE_MS[cfg_.energy]) setState(S_DOZE);
-          checkRare();
+          else if (idle > 3000) checkRare();
 
           // Weighted random idle micro-expressions (same odds as ref)
           if (curState_ == S_IDLE && now - idleSubMs_ > nextGazeShift_) {
@@ -501,39 +528,21 @@ void EyeEngine::update(uint32_t now, float dt) {
     }
   }
 
-  // Natural blink (awake & not playing closed/sleep/intro)
-  if (curState_ != S_SLEEP && curState_ != S_DREAMING && curState_ != S_DOZE &&
-      curState_ != S_MICROSLEEP && curState_ != S_INTRO_WAKEUP && now - lastBlink_ > nextBlink_) {
-    blinkPhase_ = 1;
-    blinkPhaseMs_ = now;
-    lastBlink_ = now;
-    nextBlink_ = (rnd(10) == 0) ? 200 : (uint32_t)((2200 + rnd(4300)) * tempo);
+  // Apply the blink over the expression, preserving its original lid position.
+  float blink = 0;
+  if (curState_ == S_IDLE && !blinking_ && eyeT_.blinkT < 0.9f && now - lastBlink_ > nextBlink_) {
+    blinking_ = true;
+    blinkPhaseMs_ = lastBlink_ = now;
+    nextBlink_ = (rnd(10) == 0) ? 270 : (uint32_t)((2200 + rnd(4300)) * tempo);
   }
-  if (blinkPhase_ > 0) {
+  if (blinking_) {
     uint32_t bp = now - blinkPhaseMs_;
-    if (blinkPhase_ == 1) {
-      float t = fminf(1.0f, bp / 80.0f);
-      eyeT_.blinkT = easeInOut(t) * 0.95f;
-      eyeT_.blinkB = eyeT_.blinkT * 0.45f;
-      if (bp > 80) blinkPhase_ = 2;
-    } else if (blinkPhase_ == 2) {
-      float t = fminf(1.0f, (bp - 80) / 120.0f);
-      eyeT_.blinkT = (1.0f - easeInOut(t)) * 0.95f;
-      eyeT_.blinkB = eyeT_.blinkT * 0.45f;
-      if (bp > 200) {
-        blinkPhase_ = 0;
-        if (poseId_ != EXPR_AUTO) {
-          eyeT_.blinkT = EXPR[poseId_].bl / 100.0f;
-          eyeT_.blinkB = eyeT_.blinkT * 0.45f;
-        } else if (!autoMode) {
-          eyeT_.blinkT = EXPR[cfg_.expr < EXPR_COUNT ? cfg_.expr : 0].bl / 100.0f;
-          eyeT_.blinkB = eyeT_.blinkT * 0.45f;
-        } else {
-          eyeT_.blinkT = 0; eyeT_.blinkB = 0;
-        }
-      }
-    }
+    if (bp >= 200) blinking_ = false;
+    else blink = bp < 80 ? easeInOut(bp / 80.0f) : 1.0f - easeInOut((bp - 80) / 120.0f);
   }
+
+  // Automatic effects may have started in this frame.
+  const uint32_t age = now - stateMs_;
 
   // Per-state target updates (doze/sleep/dream/rare)
   if (curState_ == S_DOZE) {
@@ -586,18 +595,13 @@ void EyeEngine::update(uint32_t now, float dt) {
       eyeT_.fx = 10;
       eyeT_.fxP = t * 2.0f;
     } else {
-      lastInteract_ = now_;
-      setState(S_IDLE);
-      setTarget(autoMode ? 10 : (cfg_.expr < EXPR_COUNT ? cfg_.expr : 0));
+      resumeIdle(10);
     }
   } else if (curState_ >= S_RARE_RAINBOW) {
     rarePhase_ += dt * 1.5f;
     setupRareTarget(curState_);
     eyeT_.fxP = rarePhase_;
-    if (age > 5500) {
-      setState(S_IDLE);
-      setTarget(autoMode ? 10 : (cfg_.expr < EXPR_COUNT ? cfg_.expr : 0));
-    }
+    if (age >= 5500) resumeIdle(10);
   }
 
   // Frame-rate-independent interpolation matching ref's per-frame speeds at 30fps
@@ -613,8 +617,8 @@ void EyeEngine::update(uint32_t now, float dt) {
 
   eye_.gx     = lerpF(eye_.gx,     eyeT_.gx,     kG);
   eye_.gy     = lerpF(eye_.gy,     eyeT_.gy,     kG);
-  eye_.blinkT = lerpF(eye_.blinkT, eyeT_.blinkT, kB);
-  eye_.blinkB = lerpF(eye_.blinkB, eyeT_.blinkB, kB);
+  eye_.blinkT = lerpF(eye_.blinkT, lerpF(eyeT_.blinkT, 1.0f, blink), kB);
+  eye_.blinkB = lerpF(eye_.blinkB, lerpF(eyeT_.blinkB, 0.45f, blink), kB);
   eye_.pupR   = lerpF(eye_.pupR,   eyeT_.pupR,   kP);
   eye_.irX    = lerpF(eye_.irX,    eyeT_.irX,    kP);
   eye_.irY    = lerpF(eye_.irY,    eyeT_.irY,    kP);

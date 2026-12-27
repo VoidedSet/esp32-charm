@@ -10,6 +10,7 @@
 #include "eyes.h"
 #include "vinyl.h"
 #include "ble_link.h"
+#include "vector_map.h"
 
 // ---------------- display ----------------
 class LGFX : public lgfx::LGFX_Device {
@@ -56,7 +57,10 @@ static LGFX_Sprite canvas(&tft);
 static FrameBuf fb;
 
 // ---------------- app state ----------------
-enum Mode : uint8_t { M_IDLE = 0, M_VINYL = 1, M_PAIR = 2 };
+enum Mode : uint8_t { M_IDLE = 0, M_VINYL = 1, M_PAIR = 2, M_MAP = 3 };
+static const uint8_t* mapActive = nullptr;
+static bool mapEnabled = false, mapDirty = false;
+static uint8_t mapTime = 0;
 enum Phase : uint8_t { P_NONE, P_OUT, P_IN };
 
 static EyeEngine eyes;
@@ -83,6 +87,8 @@ constexpr int MAX_TRUSTED_TOKENS = 4;
 
 static bool setupDone = false;
 static bool pairingActive = false;
+static bool pairChallengePending = false;
+static uint8_t challengedToken[8] = {};
 static char activePairCode[7] = "000000";
 static uint8_t pairAttempts = 3;
 static uint8_t beaconFlags = 0;
@@ -130,6 +136,10 @@ static void saveTrustedToken(const uint8_t tok[8]) {
 }
 
 static void clearPairingState() {
+  ble.setAuthed(false);
+  mapActive = nullptr;
+  mapEnabled = false;
+  pairChallengePending = false;
   trustedCount = 0;
   trustedNext = 0;
   setupDone = false;
@@ -179,7 +189,6 @@ static void pollTestInputs(uint32_t now) {
   if (stablePressed && !longFired && (now - pressedAt) > 3500) {
     longFired = true;
     clearPairingState();
-    ble.setAuthed(false);
     pairingActive = false;
     eyes.startWaitingForSetup();
     Serial.println("btn: pairing reset");
@@ -191,6 +200,7 @@ static void pollTestInputs(uint32_t now) {
     if (ch == '\r' || ch == '\n' || ch == ' ') continue;
     if (ch == 'p' || ch == 'P') {
       pairingActive = !pairingActive;
+      pairChallengePending = false; // Serial preview is display-only.
       if (pairingActive) generatePairCode();
       Serial.printf("pair preview -> %s (%s)\n", pairingActive ? "ON" : "OFF", activePairCode);
     } else if (ch == 'w' || ch == 'W') {
@@ -198,7 +208,6 @@ static void pollTestInputs(uint32_t now) {
       Serial.println("intro wakeup");
     } else if (ch == 'r' || ch == 'R') {
       clearPairingState();
-      ble.setAuthed(false);
       pairingActive = false;
       eyes.startWaitingForSetup();
       Serial.println("pairing reset");
@@ -374,32 +383,41 @@ static void handleEvents(uint32_t now) {
     Serial.println("ble: connected");
   }
   if (ev & EV_DISCONNECT) {
+    mapActive = nullptr;
+    mapEnabled = false;
+    pairChallengePending = false;
     play.playing = false;
     pairingActive = false;
     if (setupDone) eyes.react(R_DISCONNECT);
     Serial.println("ble: disconnected");
   }
-  if (ev & EV_PAIR_AUTH) {
+  if ((ev & EV_PAIR_AUTH) && ble.connected()) {
     uint8_t tok[8];
     ble.getPairAuth(tok);
     if (isTokenTrusted(tok)) {
+      pairChallengePending = false;
       ble.setAuthed(true);
       pairingActive = false;
       ble.notify(ST_PAIR_OK, setupDone ? 1 : 0);
       if (setupDone) eyes.react(R_CONNECT);
       Serial.println("pair: trusted device authed");
     } else {
+      memcpy(challengedToken, tok, sizeof(challengedToken));
+      pairChallengePending = true;
       generatePairCode();
       pairingActive = true;
       ble.notify(ST_PAIR_REQ);
       Serial.printf("pair: code required -> %s\n", activePairCode);
     }
   }
-  if (ev & EV_PAIR_CODE) {
+  if ((ev & EV_PAIR_CODE) && ble.connected()) {
     char code[7];
     uint8_t tok[8];
     ble.getPairCode(code, tok);
-    if (strcmp(code, activePairCode) == 0) {
+    if (!pairChallengePending || memcmp(challengedToken, tok, sizeof(challengedToken)) != 0) {
+      ble.notify(ST_PAIR_BAD, 0);
+    } else if (strcmp(code, activePairCode) == 0) {
+      pairChallengePending = false;
       saveTrustedToken(tok);
       ble.setAuthed(true);
       pairingActive = false;
@@ -427,7 +445,6 @@ static void handleEvents(uint32_t now) {
   }
   if (ev & EV_PAIR_RESET) {
     clearPairingState();
-    ble.setAuthed(false);
     pairingActive = false;
     eyes.startWaitingForSetup();
     Serial.println("pair: reset via BLE");
@@ -484,10 +501,19 @@ static void handleEvents(uint32_t now) {
   if (ev & EV_RING) {
     if (ble.finishRing(ringActive)) vinyl.setRing(ringActive);
   }
+  if ((ev & EV_MAP) && ble.finishMap(mapActive)) {
+    mapTime = mapActive[1];
+    mapDirty = true;
+  }
+  if ((ev & EV_MAP_MODE) && ble.authed()) {
+    ble.getMapMode(mapEnabled, mapTime);
+    mapDirty = true;
+  }
 }
 
 static void updateMode(uint32_t now, float dt) {
-  const Mode target = pairingActive ? M_PAIR : (wantVinyl(now) ? M_VINYL : M_IDLE);
+  const Mode target = pairingActive ? M_PAIR : (mapEnabled && ble.authed()) ? M_MAP :
+                      wantVinyl(now) ? M_VINYL : M_IDLE;
   if (phase == P_NONE) {
     if (mode != target) phase = P_OUT;
   }
@@ -498,7 +524,7 @@ static void updateMode(uint32_t now, float dt) {
       mode = target;
       phase = P_IN;
       ble.notify(ST_MODE, mode);
-      Serial.printf("mode -> %s\n", mode == M_VINYL ? "vinyl" : (mode == M_PAIR ? "pair" : "idle"));
+      Serial.printf("mode -> %s\n", mode == M_MAP ? "map" : mode == M_VINYL ? "vinyl" : (mode == M_PAIR ? "pair" : "idle"));
     }
   } else if (phase == P_IN) {
     reveal += dt / 0.35f;
@@ -514,12 +540,21 @@ void loop() {
   if (dt > 0.1f) dt = 0.1f;
 
   ble.service();
+  eyes.syncClock(t0);
   handleEvents(t0);
+  if (play.playing && t0 - play.atMs >= PLAYBACK_TIMEOUT_MS) {
+    play.playing = false;
+    eyes.react(R_MUSIC_STOP);
+  }
   pollTestInputs(t0);
   saveConfigIfDue(t0);
   updateMode(t0, dt);
 
   if (mode == M_VINYL) { vinyl.update(dt); vinyl.render(); }
+  else if (mode == M_MAP) {
+    if (mapDirty || phase != P_NONE) drawMap(fb, mapActive, mapTime);
+    mapDirty = phase != P_NONE; // Restore unmasked pixels after the last iris frame.
+  }
   else if (mode == M_PAIR) { renderPairScreen(t0); }
   else { eyes.update(t0, dt); eyes.render(); }
   if (reveal < 1.0f) {
