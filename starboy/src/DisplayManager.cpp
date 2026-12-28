@@ -75,9 +75,10 @@ void DisplayManager::setPanel(bool on) {
 }
 
 // /roads.bin: ASCII SB01, then 1..192 packed x0,y0,x1,y1 byte records.
-// Only preprojected screen coordinates are accepted. Never format on failure.
+// Only preprojected screen coordinates are accepted. Format an uninitialized
+// filesystem once so first boot does not leave LittleFS unavailable.
 void DisplayManager::loadRoads() {
-  if (!LittleFS.begin(false)) return;
+  if (!LittleFS.begin(true)) return;
   File f = LittleFS.open("/roads.bin", "r");
   const size_t n = f ? f.size() : 0;
   uint8_t magic[4];
