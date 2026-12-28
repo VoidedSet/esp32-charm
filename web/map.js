@@ -26,40 +26,8 @@ export function latLonToWorld(lat, lon) {
   return { x, y };
 }
 
-export function worldToLatLon(wx, wy) {
-  const lon = (wx / (N_TILES * TILE_SIZE)) * 360 - 180;
-  const n = Math.PI - (2 * Math.PI * wy) / (N_TILES * TILE_SIZE);
-  const lat = (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
-  return { lat, lon };
-}
-
-export function tileBbox(tx, ty) {
-  const w = worldToLatLon(tx * TILE_SIZE, (ty + 1) * TILE_SIZE);
-  const n = worldToLatLon((tx + 1) * TILE_SIZE, ty * TILE_SIZE);
-  return { south: w.lat, west: w.lon, north: n.lat, east: n.lon };
-}
-
 export function stagePxPerWorld(width, height, userZoom, zoomProgress) {
   return (Math.max(width, height) * 0.56 / TILE_SIZE) * userZoom * Math.pow(3.6, 1 - zoomProgress);
-}
-
-/** Fallback IP geolocation when browser GPS is unavailable or denied. */
-export async function fetchIpLocation() {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 4000);
-  try {
-    const res = await fetch('https://get.geojs.io/v1/ip/geo.json', { signal: ctrl.signal });
-    if (!res.ok) return null;
-    const data = await res.json();
-    const lat = parseFloat(data.latitude);
-    const lon = parseFloat(data.longitude);
-    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
-    return { lat, lon, city: data.city ? String(data.city).toLowerCase() : null };
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 // Tiles use the browser HTTP cache. Request only the visible viewport.

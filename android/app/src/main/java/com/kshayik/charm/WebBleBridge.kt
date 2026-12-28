@@ -34,27 +34,19 @@ class WebBleBridge(
     fun isConnected(): Boolean = ble.isConnected
 
     @JavascriptInterface
-    fun readInfoBase64(): String {
-        val data = ble.readInfoSync() ?: return ""
-        return Base64.encodeToString(data, Base64.NO_WRAP)
-    }
+    fun readInfoBase64(): String = encode(ble.readInfoSync())
 
     @JavascriptInterface
-    fun readConfigBase64(): String {
-        val data = ble.readConfigSync() ?: return ""
-        return Base64.encodeToString(data, Base64.NO_WRAP)
-    }
+    fun readConfigBase64(): String = encode(ble.readConfigSync())
 
     @JavascriptInterface
     fun writeConfigBase64(b64: String) {
-        val bytes = Base64.decode(b64, Base64.DEFAULT)
-        ble.writeConfigAsync(bytes)
+        ble.writeConfigAsync(Base64.decode(b64, Base64.DEFAULT))
     }
 
     @JavascriptInterface
     fun writeControlBase64(b64: String) {
-        val bytes = Base64.decode(b64, Base64.DEFAULT)
-        ble.writeControlAsync(bytes)
+        ble.writeControlAsync(Base64.decode(b64, Base64.DEFAULT))
     }
 
     @JavascriptInterface
@@ -91,4 +83,7 @@ class WebBleBridge(
     fun getLastMediaDebugJson(): String {
         return MediaSyncListenerService.lastDebugSnapshot?.toString() ?: ""
     }
+
+    private fun encode(bytes: ByteArray?): String =
+        bytes?.let { Base64.encodeToString(it, Base64.NO_WRAP) } ?: ""
 }

@@ -129,23 +129,6 @@ export const RARE_FX = [
   { name: 'rgb glitch',expr:  5, fx: 20 },
 ];
 
-function weightedPick(weights) {
-  const total = weights.reduce((a, b) => a + b, 0);
-  let r = Math.random() * total;
-  for (let i = 0; i < weights.length; i++) {
-    if (r < weights[i]) return i;
-    r -= weights[i];
-  }
-  return weights.length - 1;
-}
-
-export function rollDesign() {
-  return {
-    colorway: weightedPick(COLORWAYS.map((c) => c.weight)),
-    shape: weightedPick(SHAPE_WEIGHT),
-  };
-}
-
 export function smileForExpr(idx) {
   if (idx === 1 || idx === 38) return 0.8;
   if (idx === 20 || idx === 46) return 0.6;

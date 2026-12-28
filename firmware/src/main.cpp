@@ -72,7 +72,6 @@ static CharmConfig cfg;
 static uint32_t eyeSeed = 0;
 static uint8_t* coverActive = nullptr;
 static uint8_t* ringActive = nullptr;
-static bool haveCover = false;
 
 static Mode mode = M_IDLE;
 static Phase phase = P_NONE;
@@ -494,9 +493,9 @@ static void handleEvents(uint32_t now) {
   }
   if (ev & EV_POSE) { uint8_t id, h; ble.getPose(id, h); eyes.pose(id, h * 1000UL); }
   if (ev & EV_WAKE) { eyes.poke(); eyes.react(R_WAKE); }
-  if (ev & EV_CLEAR_COVER) { haveCover = false; vinyl.clearCover(); }
+  if (ev & EV_CLEAR_COVER) vinyl.clearCover();
   if (ev & EV_COVER) {
-    if (ble.finishCover(coverActive, !fb.swapped)) { vinyl.setCover(coverActive, true); haveCover = true; }
+    if (ble.finishCover(coverActive, !fb.swapped)) vinyl.setCover(coverActive);
   }
   if (ev & EV_RING) {
     if (ble.finishRing(ringActive)) vinyl.setRing(ringActive);

@@ -5,10 +5,9 @@
 class VinylRenderer {
  public:
   bool begin(FrameBuf* fb);                       // allocates LUTs once
-  void setCover(const uint8_t* rgb565, bool coverWordsMatchFb) { cover_ = (const uint16_t*)rgb565; (void)coverWordsMatchFb; }
+  void setCover(const uint8_t* rgb565) { cover_ = (const uint16_t*)rgb565; }
   void clearCover() { cover_ = nullptr; }
   void setRing(const uint8_t* bits) { ring_ = bits; }
-  void setAccent(uint8_t r, uint8_t g, uint8_t b) { setColors(r, g, b, nullptr); }
   void setColors(uint8_t r, uint8_t g, uint8_t b, const uint8_t* textRgb = nullptr);
   void setSpin(float degPerSec) { spin_ = degPerSec; }
   void update(float dt);
