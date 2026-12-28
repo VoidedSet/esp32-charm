@@ -125,10 +125,9 @@ void loop() {
  const PowerState before=power.state();power.update(now,imu.motion(),connected);
  if(before!=power.state()) {
   Serial.printf("Power %u -> %u\n",(unsigned)before,(unsigned)power.state());
-  ble.notify(Event::POWER,(uint8_t)power.state());
+  display.setPanel(power.panelOn());ble.notify(Event::POWER,(uint8_t)power.state());
   setCpuFrequencyMhz(power.state()==PowerState::ACTIVE?160:80);
  }
- display.setPanel(power.panelOn());
  ble.setSos(power.sos());wifi.update(power.sos(),power.readBatteryPercent());
  const Mood visible=now-imu.motion().lastMotionMs>110000 && mood==Mood::NORMAL?Mood::SLEEPY:mood;
  if(power.panelOn() && now-lastFrame>=33){lastFrame=now;display.render(now,mode,visible,fitness,imu.motion(),playing,title,artist);}

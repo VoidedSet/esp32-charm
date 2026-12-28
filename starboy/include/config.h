@@ -1,13 +1,13 @@
 #pragma once
 #include <stdint.h>
 #ifndef ENABLE_IMU
-#define ENABLE_IMU 1
+#define ENABLE_IMU 0
 #endif
 #ifndef ENABLE_BUZZER
 #define ENABLE_BUZZER 0
 #endif
 #ifndef ENABLE_BATTERY_ADC
-#define ENABLE_BATTERY_ADC 1
+#define ENABLE_BATTERY_ADC 0
 #endif
 #ifndef ENABLE_WIFI_SOS
 #define ENABLE_WIFI_SOS 0
@@ -32,7 +32,7 @@
 #define STARBOY_TLS_CA ""
 #endif
 #ifndef STARBOY_BATTERY_PIN
-#define STARBOY_BATTERY_PIN 1
+#define STARBOY_BATTERY_PIN -1
 #endif
 namespace cfg {
 constexpr int PIN_SCLK=10, PIN_MOSI=8, PIN_DC=3, PIN_CS=4, PIN_RST=5;
