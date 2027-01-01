@@ -343,6 +343,30 @@
           <h3>Starboy Tap Button Layout</h3>
         </div>
         <div class="dev-stack">
+          <div class="starboy-tap-diagram">
+            <svg id="starboyTapSvg" viewBox="0 0 220 220" aria-label="Starboy tap regions">
+              <polygon id="tapZone0" class="tap-zone" data-region="0" points="110,18 136,78 110,114 84,78" />
+              <polygon id="tapZone1" class="tap-zone" data-region="1" points="136,78 201,84 152,128 110,114" />
+              <polygon id="tapZone2" class="tap-zone" data-region="2" points="152,128 166,192 110,156 54,192 68,128 110,114" />
+              <polygon id="tapZone3" class="tap-zone" data-region="3" points="84,78 110,114 68,128 19,84" />
+              <circle id="tapZone4" class="tap-zone tap-zone-center" data-region="4" cx="110" cy="114" r="32" />
+              <text x="110" y="56" class="tap-zone-lbl">TOP</text>
+              <text x="165" y="102" class="tap-zone-lbl">RIGHT</text>
+              <text x="110" y="150" class="tap-zone-lbl">BOTTOM</text>
+              <text x="55" y="102" class="tap-zone-lbl">LEFT</text>
+              <g class="tap-imu-ref" transform="translate(110 114) rotate(15)">
+                <rect x="-13" y="-9" width="26" height="18" rx="3" />
+                <line x1="2" y1="0" x2="-10" y2="0" />
+                <polyline points="-6,-3 -10,0 -6,3" />
+                <line x1="0" y1="0" x2="0" y2="11" />
+                <polyline points="-3,7 0,11 3,7" />
+                <text x="-7" y="-3" class="tap-axis-lbl">X</text>
+                <text x="5" y="9" class="tap-axis-lbl">Y</text>
+              </g>
+            </svg>
+            <div class="tap-strength-bar"><div id="tapStrengthFill"></div></div>
+            <p class="map-bench-status" id="tapRegionStatus">Tap any arm on the Starboy shell (or diagram) to calibrate</p>
+          </div>
           <div class="chip-row">
             <label class="dev-field"><span>Top Point</span><select id="tapMap0"></select></label>
             <label class="dev-field"><span>Right Arm</span><select id="tapMap1"></select></label>
@@ -350,7 +374,6 @@
             <label class="dev-field"><span>Left Arm</span><select id="tapMap3"></select></label>
             <label class="dev-field"><span>Front Center</span><select id="tapMap4"></select></label>
           </div>
-          <p class="map-bench-status" id="tapRegionStatus">Tap any arm on the Starboy shell to trigger</p>
         </div>
       </section>
 

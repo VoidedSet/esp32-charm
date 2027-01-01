@@ -1114,3 +1114,43 @@ body.dev-mode .stage {
 .map-attribution { right: 10px; bottom: max(8px, env(safe-area-inset-bottom)); }
 .map-tile-status { left: 15px; bottom: 100px; max-width: 85vw; }
 .map-area-label { bottom: max(42px, env(safe-area-inset-bottom)); }
+
+.starboy-tap-diagram {
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+}
+#starboyTapSvg {
+  width: 190px; height: 190px; display: block;
+}
+.tap-zone {
+  fill: #1b1e29; stroke: #ffffff33; stroke-width: 2; stroke-linejoin: round;
+  cursor: pointer; transition: fill .15s ease, stroke .15s ease, filter .15s ease;
+}
+.tap-zone:hover { fill: #262b3b; stroke: #ffffff77; }
+.tap-zone-center { fill: #141722; }
+.tap-zone.active {
+  fill: #f99f0555; stroke: #ffb833; filter: drop-shadow(0 0 8px #f99f05aa);
+}
+.tap-zone-lbl {
+  fill: #ffffffaa; font-size: 9px; font-weight: 600; text-anchor: middle;
+  pointer-events: none; letter-spacing: .04em;
+}
+.tap-imu-ref {
+  pointer-events: none; opacity: .75;
+}
+.tap-imu-ref rect {
+  fill: #0f121b; stroke: #7fd4ff88; stroke-width: 1.2;
+}
+.tap-imu-ref line, .tap-imu-ref polyline {
+  fill: none; stroke: #7fd4ff; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round;
+}
+.tap-axis-lbl {
+  fill: #7fd4ff; font-size: 7px; font-weight: 700; text-anchor: middle;
+}
+.tap-strength-bar {
+  width: min(220px, 100%); height: 6px; border-radius: 999px;
+  background: #1b1e29; overflow: hidden; border: 1px solid #ffffff1a;
+}
+#tapStrengthFill {
+  width: 0%; height: 100%; background: linear-gradient(90deg, #4cd964, #f99f05, #ff3b30);
+  transition: width .12s ease-out;
+}

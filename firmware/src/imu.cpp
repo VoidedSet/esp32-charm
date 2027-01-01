@@ -151,6 +151,8 @@ void ImuSensor::update(uint32_t now) {
   }
   if (tapSrc != 0xFF && (tapSrc & 0x30)) {
     const float axJ = fabsf(peakJx_), ayJ = fabsf(peakJy_), azJ = fabsf(peakJz_);
+    float mag = sqrtf(peakJx_ * peakJx_ + peakJy_ * peakJy_ + peakJz_ * peakJz_);
+    tapStrength_ = (uint8_t)clampf(mag * 60.0f, 1.0f, 255.0f);
     if (axJ < 0.14f && ayJ < 0.14f && azJ >= 0.14f) {
       tapRegion_ = TAP_CENTER;
     } else if (axJ >= ayJ) {

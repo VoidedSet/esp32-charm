@@ -159,7 +159,7 @@ export class CharmBle {
       this.onMode(a);
     }
     if (code === ST.TAP_REGION && this.onTapRegion) {
-      this.onTapRegion(a, bytes.length > 2 ? bytes[2] : 0);
+      this.onTapRegion(a, bytes.length > 2 ? bytes[2] : 0, bytes.length > 3 ? bytes[3] : 0);
     }
     for (let i = 0; i < this.waiters.length; i++) {
       if (this.waiters[i].codes.includes(code)) {

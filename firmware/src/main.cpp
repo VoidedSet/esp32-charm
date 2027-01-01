@@ -608,8 +608,8 @@ void loop() {
       } else {
         eyes.pose(20, 1400); // excited
       }
-      if (ble.connected() && ble.authed()) ble.notify(ST_TAP_REGION, reg, 1);
-      Serial.printf("imu: double tap region=%s (%u)\n", TAP_NAMES[reg], (unsigned)reg);
+      if (ble.connected() && ble.authed()) ble.notify(ST_TAP_REGION, reg, 1, imu.tapStrength());
+      Serial.printf("imu: double tap region=%s (%u) str=%u\n", TAP_NAMES[reg], (unsigned)reg, (unsigned)imu.tapStrength());
     } else if (imu.takeTap()) {
       lastActiveMs = t0;
       uint8_t reg = imu.tapRegion();
@@ -620,8 +620,8 @@ void loop() {
       else if (reg == TAP_RIGHT) eyes.addImuImpulse(-95.0f, 0.0f);
       else if (reg == TAP_TOP) eyes.addImuImpulse(0.0f, 85.0f);
       else if (reg == TAP_BOTTOM) eyes.addImuImpulse(0.0f, -85.0f);
-      if (ble.connected() && ble.authed()) ble.notify(ST_TAP_REGION, reg, 0);
-      Serial.printf("imu: single tap region=%s (%u)\n", TAP_NAMES[reg], (unsigned)reg);
+      if (ble.connected() && ble.authed()) ble.notify(ST_TAP_REGION, reg, 0, imu.tapStrength());
+      Serial.printf("imu: single tap region=%s (%u) str=%u\n", TAP_NAMES[reg], (unsigned)reg, (unsigned)imu.tapStrength());
     }
     if (imu.takeShake()) {
       lastActiveMs = t0;

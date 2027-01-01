@@ -30,6 +30,7 @@ class ImuSensor {
   float sloshImpulseX() const { return sloshImpX_; }
   float sloshImpulseY() const { return sloshImpY_; }
   uint8_t tapRegion() const { return tapRegion_; }
+  uint8_t tapStrength() const { return tapStrength_; }
 
   // Latest raw physical readings (dps & g)
   float gx() const { return gx_; }
@@ -69,6 +70,7 @@ class ImuSensor {
   uint8_t axisFlags_ = 0x00; // 0x00 = mounted Starboy orientation (X=left-15deg, Y=down-15deg, Z=out)
   uint16_t axisAngle_ = 0;
   uint8_t tapRegion_ = TAP_CENTER;
+  uint8_t tapStrength_ = 0;
   bool shakeEvent_ = false;
   bool tapEvent_ = false;
   bool doubleTapEvent_ = false;

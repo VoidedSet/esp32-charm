@@ -488,7 +488,7 @@ function rebuildMapPacket() {
   const tod = getTimeOfDay('auto');
   mapPacket = encodeMapPacket(mapRoads, {
     timeOfDay: tod.id,
-    hasFix: mapSource === 'live',
+    hasFix: Number.isFinite(mapLat) && Number.isFinite(mapLon),
     scaleMeters: 520,
     pinRgb: cfg.body,
   });
@@ -571,14 +571,15 @@ async function refreshMapLocationAndRoads({ requestGeo = true } = {}) {
   const coords = point.lat.toFixed(4) + ', ' + point.lon.toFixed(4);
   mapAreaName = label + ' · ' + (area && area !== 'nearby' ? area : coords);
   rebuildMapPacket();
-  if (mapActive && mapCapable && mapSource !== 'live') {
-    ble.sendMapMode(false).catch(e => log(e.message));
-    $('mapAreaLabel').textContent = mapAreaName + ' · No device roads available';
-  }
-  if (mapActive && mapCapable && mapSource === 'live') {
+  if (mapActive && mapCapable && mapPacket) {
     try {
       await ble.sendMapData(mapPacket);
-      if (mapActive && mapCapable && generation === mapRequest) await ble.sendMapMode(true, getTimeOfDay('auto').id);
+      if (mapActive && mapCapable && generation === mapRequest) {
+        await ble.sendMapMode(true, getTimeOfDay('auto').id);
+      }
+      if (mapSource !== 'live') {
+        $('mapAreaLabel').textContent = mapAreaName + ' · offline roads';
+      }
     } catch (err) {
       $('mapAreaLabel').textContent = mapAreaName + ' · Device map unavailable';
       log(err.message);
@@ -618,6 +619,11 @@ function toggleMapMode(forceState = null, keepPin = false) {
   $('mapAttribution').classList.toggle('hidden', !mapActive);
   if (!mapActive) $('mapTileStatus').classList.add('hidden');
   if (!mapActive && mapCapable) ble.sendMapMode(false).catch(e => log(e.message));
+  if (mapActive && mapCapable && mapPacket) {
+    ble.sendMapData(mapPacket)
+      .then(() => mapActive && mapCapable && ble.sendMapMode(true, getTimeOfDay('auto').id))
+      .catch(e => log(e.message));
+  }
   if (mapActive && !keepPin) {
     if (paired) refreshMapLocationAndRoads();
     else if (ownedIds.length) locateOwned();
@@ -2054,11 +2060,21 @@ function initDevStudio() {
       try { localStorage.setItem('charm.tapLayout.v1', JSON.stringify(tapLayout)); } catch {}
     });
   }
-  ble.onTapRegion = (region, isDouble) => {
+  let tapClearTimer = null;
+  ble.onTapRegion = (region, isDouble, strength = 0) => {
     const r = region >= 0 && region < 5 ? region : 4;
     const act = tapLayout[r] || 'none';
-    const label = `${TAP_REGION_NAMES[r]} (${isDouble ? 'double' : 'single'}) → ${act}`;
+    const gForce = (strength / 60).toFixed(2);
+    const label = `${TAP_REGION_NAMES[r]} (${isDouble ? 'double' : 'single'}) · ${gForce}g → ${act}`;
     if ($('tapRegionStatus')) $('tapRegionStatus').textContent = label;
+    if ($('tapStrengthFill')) {
+      $('tapStrengthFill').style.width = `${Math.min(100, Math.round((strength / 255) * 100))}%`;
+    }
+    for (let i = 0; i < 5; i++) $('tapZone' + i)?.classList.toggle('active', i === r);
+    clearTimeout(tapClearTimer);
+    tapClearTimer = setTimeout(() => {
+      for (let i = 0; i < 5; i++) $('tapZone' + i)?.classList.remove('active');
+    }, 900);
     log('tap: ' + label);
     if (act === 'next') spotify.control('next').catch((e) => log(e.message));
     else if (act === 'prev') spotify.control('prev').catch((e) => log(e.message));
@@ -2073,6 +2089,12 @@ function initDevStudio() {
       if (ble.connected) ble.wake().catch((e) => log(e.message));
     }
   };
+  document.querySelectorAll('#starboyTapSvg .tap-zone').forEach((el) => {
+    el.addEventListener('click', () => {
+      const region = Number(el.dataset.region);
+      ble.onTapRegion(region, 0, 90);
+    });
+  });
 
   const exprGrid = $('exprGrid');
   exprGrid.innerHTML = '';
