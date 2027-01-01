@@ -2,7 +2,7 @@ import {
   UUID, OP, ST, PKT,
   fletcher16, encodeConfig, decodeConfig,
   ctlPlayback, ctlPose, ctlFx, ctlMapMode, ctlSimple, ctlCommit,
-  ctlPairAuth, ctlPairCode, ctlBeaconFlags, ctlRotation, packets,
+  ctlPairAuth, ctlPairCode, ctlBeaconFlags, ctlRotation, ctlImuConfig, packets,
 } from './protocol.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -36,6 +36,7 @@ export class CharmBle {
     this.onDisconnect = null;
     this.onConnected = null;
     this.onMode = null;
+    this.onTapRegion = null;
     this.onMusicSync = null;
     this.onTogglePhoneDev = null;
     this.onMediaDebug = null;
@@ -157,6 +158,9 @@ export class CharmBle {
     if (code === ST.MODE && this.onMode) {
       this.onMode(a);
     }
+    if (code === ST.TAP_REGION && this.onTapRegion) {
+      this.onTapRegion(a, bytes.length > 2 ? bytes[2] : 0);
+    }
     for (let i = 0; i < this.waiters.length; i++) {
       if (this.waiters[i].codes.includes(code)) {
         const [w] = this.waiters.splice(i, 1);
@@ -242,6 +246,10 @@ export class CharmBle {
 
   async setRotation(rot) {
     return this.writeControl(ctlRotation(rot));
+  }
+
+  async setImuConfig(flags, angleDeg = 0) {
+    return this.writeControl(ctlImuConfig(flags, angleDeg));
   }
 
   async readConfig() {

@@ -59,6 +59,8 @@ class EyeEngine {
   void triggerRare(uint8_t rareIdx);
   void startIntroWakeup();
   void startWaitingForSetup();
+  void setImuTilt(float tx, float ty);
+  void addImuImpulse(float ix, float iy);
   void react(Reaction r);
   void poke();
   void update(uint32_t now, float dt);
@@ -120,6 +122,8 @@ class EyeEngine {
   float dozeLevel_ = 0;
   float rarePhase_ = 0;
   float floatT_ = 0;
+  float imuGx_ = 0, imuGy_ = 0;
+  float sloshX_ = 0, sloshY_ = 0, sloshVx_ = 0, sloshVy_ = 0;
   uint8_t lastRarePick_ = 255;
 
   // Per-eye FX state set inside drawEye()

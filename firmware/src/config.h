@@ -6,12 +6,15 @@
 #define FW_VER_MINOR 0
 #define PROTO_VER    1
 
-// ---- Wiring (XIAO ESP32-C3 -> GC9A01), GPIO numbers --------------------
-constexpr int PIN_SCLK = 10;  // D10
-constexpr int PIN_MOSI = 8;   // D8
-constexpr int PIN_DC   = 3;   // D1
-constexpr int PIN_CS   = 4;   // D2
-constexpr int PIN_RST  = 5;   // D3
+// ---- Wiring (XIAO ESP32-C3 -> GC9A01 & LSM6DSO IMU), GPIO numbers -----
+constexpr int PIN_SCLK    = 10; // D10
+constexpr int PIN_MOSI    = 8;  // D8
+constexpr int PIN_DC      = 3;  // D1
+constexpr int PIN_CS      = 4;  // D2
+constexpr int PIN_RST     = 5;  // D3
+constexpr int PIN_IMU_SDA = 6;  // D4 (White)
+constexpr int PIN_IMU_SCL = 7;  // D5 (Yellow)
+constexpr int PIN_IMU_INT = 2;  // D0 (GPIO2, RTC wake-capable)
 
 #ifndef SPI_WRITE_HZ
 #define SPI_WRITE_HZ 40000000
@@ -65,12 +68,14 @@ enum : uint8_t {
   OP_RESET = 0x20, OP_REROLL = 0x21, OP_CLEAR_COVER = 0x30,
   OP_PAIR_AUTH = 0x40, OP_PAIR_CODE = 0x41, OP_PAIR_RESET = 0x42,
   OP_FIRST_SETUP_DONE = 0x43, OP_BEACON_FLAGS = 0x44, OP_ROTATION = 0x45,
+  OP_IMU_CFG = 0x46,
 };
 enum : uint8_t {
   ST_COVER_OK = 0x01, ST_RING_OK = 0x02, ST_MAP_OK = 0x03,
   ST_COVER_BAD = 0x81, ST_RING_BAD = 0x82, ST_MAP_BAD = 0x83,
   ST_MODE = 0x10,
   ST_PAIR_OK = 0x20, ST_PAIR_REQ = 0x21, ST_PAIR_BAD = 0xA1,
+  ST_TAP_REGION = 0x30,
 };
 enum : uint8_t { PKT_COVER = 1, PKT_RING = 2, PKT_MAP = 3 };
 

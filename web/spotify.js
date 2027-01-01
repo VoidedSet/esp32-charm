@@ -61,7 +61,7 @@ export class SpotifyBridge {
     const params = new URLSearchParams({
       response_type: 'code',
       client_id: this.clientId,
-      scope: 'user-read-currently-playing user-read-playback-state',
+      scope: 'user-read-currently-playing user-read-playback-state user-modify-playback-state',
       redirect_uri: redirectUri,
       code_challenge_method: 'S256',
       code_challenge: challenge,
@@ -210,5 +210,25 @@ export class SpotifyBridge {
     if (key === this.lastKey) return;
     this.lastKey = key;
     if (this.onTrack) this.onTrack(track);
+  }
+
+  async control(action) {
+    const token = await this.ensureToken();
+    const map = {
+      next: { method: 'POST', url: 'https://api.spotify.com/v1/me/player/next' },
+      prev: { method: 'POST', url: 'https://api.spotify.com/v1/me/player/previous' },
+      play: { method: 'PUT', url: 'https://api.spotify.com/v1/me/player/play' },
+      pause: { method: 'PUT', url: 'https://api.spotify.com/v1/me/player/pause' },
+    };
+    const spec = map[action];
+    if (!spec) return false;
+    const res = await fetch(spec.url, {
+      method: spec.method,
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok && res.status !== 204) {
+      throw new Error(`Spotify ${action} failed (${res.status})`);
+    }
+    return true;
   }
 }

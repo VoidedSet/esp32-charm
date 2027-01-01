@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   COVER_BYTES, RING_BYTES, OP, PKT, BEACON_FLAG,
   fletcher16, defaultConfig, encodeConfig, decodeConfig,
-  ctlPlayback, ctlPose, ctlFx, ctlCommit, ctlPairAuth, ctlPairCode, ctlBeaconFlags, ctlRotation, decodeBeacon,
+  ctlPlayback, ctlPose, ctlFx, ctlCommit, ctlPairAuth, ctlPairCode, ctlBeaconFlags, ctlRotation, ctlImuConfig, decodeBeacon,
   dataPacket, packets,
 } from '../protocol.js';
 
@@ -89,6 +89,7 @@ test('pairing control packets and crowdsourcing beacon codec', () => {
   ]);
   assert.deepEqual([...ctlBeaconFlags(BEACON_FLAG.LOST | BEACON_FLAG.SOS)], [OP.BEACON_FLAGS, 3]);
   assert.deepEqual([...ctlRotation(225)], [OP.ROTATION, 225, 0]);
+  assert.deepEqual([...ctlImuConfig(0x05, 90)], [OP.IMU_CFG, 0x05, 90, 0]);
 
   const payload = Uint8Array.of(0x43, 0x48, 1, BEACON_FLAG.LOST | BEACON_FLAG.SETUP, 0xac, 0x27, 0x6e, 0x81, 0xe7, 0x44);
   const parsed = decodeBeacon(payload);

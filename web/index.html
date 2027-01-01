@@ -303,6 +303,7 @@
             <button type="button" class="chip" data-serial-cmd="p">Pair (p)</button>
             <button type="button" class="chip" data-serial-cmd="w">Wakeup (w)</button>
             <button type="button" class="chip" data-serial-cmd="b">Beacon (b)</button>
+            <button type="button" class="chip" data-serial-cmd="g">Gyro (g)</button>
             <button type="button" class="chip" data-serial-cmd="o">Rotate (o)</button>
             <button type="button" class="chip" data-serial-cmd="r">Reset (r)</button>
           </div>
@@ -311,6 +312,45 @@
             <input type="text" id="serialCmdInput" placeholder="Send command (e.g. h, p, w, r, b)">
             <button type="submit" class="btn-dev">Send</button>
           </form>
+        </div>
+      </section>
+
+      <section class="dev-card">
+        <div class="dev-card-head">
+          <h3>IMU / Gyro Calibration</h3>
+          <button type="button" class="btn-dev primary" id="btnImuSync">Sync IMU</button>
+        </div>
+        <div class="dev-stack">
+          <div class="chip-row">
+            <label class="switch-row"><input type="checkbox" id="chkImuSwap"><span>Swap X/Y</span></label>
+            <label class="switch-row"><input type="checkbox" id="chkImuInvX"><span>Inv X</span></label>
+            <label class="switch-row"><input type="checkbox" id="chkImuInvY"><span>Inv Y</span></label>
+            <label class="switch-row"><input type="checkbox" id="chkImuInvZ"><span>Inv Z</span></label>
+          </div>
+          <label class="dev-field">
+            <span>IMU Yaw Offset (0–359°)</span>
+            <div class="copy-row">
+              <input type="number" id="numImuAngle" min="0" max="359" value="0">
+              <button type="button" class="btn-dev" id="btnImuAngleSet">Set °</button>
+            </div>
+          </label>
+          <p class="map-bench-status" id="imuCfgStatus">Mounted: X=Left(-15°), Y=Down(-15°), Z=Out · 0°</p>
+        </div>
+      </section>
+
+      <section class="dev-card">
+        <div class="dev-card-head">
+          <h3>Starboy Tap Button Layout</h3>
+        </div>
+        <div class="dev-stack">
+          <div class="chip-row">
+            <label class="dev-field"><span>Top Point</span><select id="tapMap0"></select></label>
+            <label class="dev-field"><span>Right Arm</span><select id="tapMap1"></select></label>
+            <label class="dev-field"><span>Bottom Legs</span><select id="tapMap2"></select></label>
+            <label class="dev-field"><span>Left Arm</span><select id="tapMap3"></select></label>
+            <label class="dev-field"><span>Front Center</span><select id="tapMap4"></select></label>
+          </div>
+          <p class="map-bench-status" id="tapRegionStatus">Tap any arm on the Starboy shell to trigger</p>
         </div>
       </section>
 

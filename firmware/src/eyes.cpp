@@ -290,6 +290,16 @@ void EyeEngine::setConfig(const CharmConfig& c) {
   }
 }
 
+void EyeEngine::setImuTilt(float tx, float ty) {
+  imuGx_ = clampf(tx, -1.0f, 1.0f) * 20.0f;
+  imuGy_ = clampf(ty, -1.0f, 1.0f) * 13.0f;
+}
+
+void EyeEngine::addImuImpulse(float ix, float iy) {
+  sloshVx_ = clampf(sloshVx_ + ix, -180.0f, 180.0f);
+  sloshVy_ = clampf(sloshVy_ + iy, -140.0f, 140.0f);
+}
+
 void EyeEngine::setTarget(uint8_t idx) {
   if (idx >= EXPR_COUNT) idx = 0;
   const ExprDef& e = EXPR[idx];
@@ -615,8 +625,22 @@ void EyeEngine::update(uint32_t now, float dt) {
   const float kW = kOf(0.07f);
   const float kC = kOf(0.10f);
 
-  eye_.gx     = lerpF(eye_.gx,     eyeT_.gx,     kG);
-  eye_.gy     = lerpF(eye_.gy,     eyeT_.gy,     kG);
+  // Semi-solid jelly spring-damper physics (underdamped slosh on movement)
+  constexpr float kSpring = 72.0f;
+  constexpr float kDamp = 5.4f;
+  float axS = -kSpring * sloshX_ - kDamp * sloshVx_;
+  float ayS = -kSpring * sloshY_ - kDamp * sloshVy_;
+  sloshVx_ += axS * dt;
+  sloshVy_ += ayS * dt;
+  sloshX_ = clampf(sloshX_ + sloshVx_ * dt, -22.0f, 22.0f);
+  sloshY_ = clampf(sloshY_ + sloshVy_ * dt, -16.0f, 16.0f);
+
+  const float targetGx = (curState_ == S_IDLE && poseId_ == EXPR_AUTO)
+                           ? clampf(eyeT_.gx + imuGx_, -24.0f, 24.0f) : eyeT_.gx;
+  const float targetGy = (curState_ == S_IDLE && poseId_ == EXPR_AUTO)
+                           ? clampf(eyeT_.gy + imuGy_, -16.0f, 16.0f) : eyeT_.gy;
+  eye_.gx     = lerpF(eye_.gx,     targetGx,       kG);
+  eye_.gy     = lerpF(eye_.gy,     targetGy,       kG);
   eye_.blinkT = lerpF(eye_.blinkT, lerpF(eyeT_.blinkT, 1.0f, blink), kB);
   eye_.blinkB = lerpF(eye_.blinkB, lerpF(eyeT_.blinkB, 0.45f, blink), kB);
   eye_.pupR   = lerpF(eye_.pupR,   eyeT_.pupR,   kP);
@@ -643,21 +667,23 @@ void EyeEngine::render() {
   float breath = 1.0f + 0.018f * sinf(floatT_ * 1.65f) * floatScale;
   float c = cosf(rot), s = sinf(rot);
   float dx = (float)(EYE_L_X - CX);
-  float lx = CX + fx + dx * c;
-  float ly = EYE_Y + fy + dx * s;
-  float rx = CX + fx - dx * c;
-  float ry = EYE_Y + fy - dx * s;
-  drawEye(lx, ly, true, rot, breath);
-  drawEye(rx, ry, false, rot, breath);
+  float lx = CX + fx + sloshX_ * 0.78f + dx * c;
+  float ly = EYE_Y + fy + sloshY_ * 0.78f + dx * s;
+  float rx = CX + fx + sloshX_ * 0.78f - dx * c;
+  float ry = EYE_Y + fy + sloshY_ * 0.78f - dx * s;
+  drawEye(lx, ly, true, rot + sloshX_ * 0.012f, breath);
+  drawEye(rx, ry, false, rot + sloshX_ * 0.012f, breath);
 }
 
 void EyeEngine::drawEye(float cx, float cy, bool isLeft, float headRot, float breathScale) {
   const float side = isLeft ? 1.0f : -1.0f;
-  const float gx = clampf(eye_.gx, -26.0f, 26.0f);
-  const float gy = clampf(eye_.gy, -18.0f, 18.0f);
+  const float gx = clampf(eye_.gx + sloshX_ * 0.42f, -26.0f, 26.0f);
+  const float gy = clampf(eye_.gy + sloshY_ * 0.42f, -18.0f, 18.0f);
 
-  float rx = IRIS_RX * clampf(eye_.irX, 0.5f, 1.02f) * breathScale;
-  float ry = IRIS_RY * clampf(eye_.irY, 0.5f, 1.2f) * breathScale;
+  const float squashX = 1.0f + clampf(fabsf(sloshVx_) * 0.0007f, 0.0f, 0.09f) - clampf(fabsf(sloshVy_) * 0.0004f, 0.0f, 0.05f);
+  const float squashY = 1.0f + clampf(fabsf(sloshVy_) * 0.0007f, 0.0f, 0.09f) - clampf(fabsf(sloshVx_) * 0.0004f, 0.0f, 0.05f);
+  float rx = IRIS_RX * clampf(eye_.irX, 0.5f, 1.02f) * breathScale * squashX;
+  float ry = IRIS_RY * clampf(eye_.irY, 0.5f, 1.2f) * breathScale * squashY;
   if (eye_.fx == 17) {
     float a = fmaxf(0.0f, sinf(eye_.fxP * 3.0f));
     float b = fmaxf(0.0f, sinf(eye_.fxP * 3.0f - 0.7f));

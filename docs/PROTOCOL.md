@@ -55,6 +55,7 @@ Legacy devices can return just the first eight bytes. New devices append the six
 | 0x43 | – | FIRST_SETUP_DONE: mark `setupDone` in NVS & trigger one-time intro wakeup |
 | 0x44 | flags(u8) | BEACON_FLAGS: `bit0=lost`, `bit1=sos` |
 | 0x45 | deg u16 | ROTATION: custom screen angle (`0..359` deg, persisted in NVS) |
+| 0x46 | flags(u8), deg u16 | IMU_CFG: axis calibration (`bit0=swapXY`, `bit1=invX`, `bit2=invY`, `bit3=invZ`) + yaw offset (`0..359` deg) |
 
 ## DATA packet (write without response)
 `[type, offset u16, payload…]` — type 1 = cover bytes, 2 = ring bytes, 3 = vector map bytes. `offset` is a byte

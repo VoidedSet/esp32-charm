@@ -23,13 +23,14 @@ export const OP = {
   MAP_BEGIN: 0x14, MAP_COMMIT: 0x15,
   RESET: 0x20, REROLL: 0x21, CLEAR_COVER: 0x30,
   PAIR_AUTH: 0x40, PAIR_CODE: 0x41, PAIR_RESET: 0x42,
-  FIRST_SETUP_DONE: 0x43, BEACON_FLAGS: 0x44, ROTATION: 0x45,
+  FIRST_SETUP_DONE: 0x43, BEACON_FLAGS: 0x44, ROTATION: 0x45, IMU_CFG: 0x46,
 };
 export const ST = {
   COVER_OK: 0x01, RING_OK: 0x02, MAP_OK: 0x03,
   COVER_BAD: 0x81, RING_BAD: 0x82, MAP_BAD: 0x83,
   MODE: 0x10,
   PAIR_OK: 0x20, PAIR_REQ: 0x21, PAIR_BAD: 0xA1,
+  TAP_REGION: 0x30,
 };
 export const PKT = { COVER: 1, RING: 2, MAP: 3 };
 
@@ -101,6 +102,10 @@ export const ctlBeaconFlags = (flags) => Uint8Array.of(OP.BEACON_FLAGS, flags & 
 export const ctlRotation = (deg) => {
   const d = ((Math.round(deg) % 360) + 360) % 360;
   return Uint8Array.of(OP.ROTATION, d & 255, (d >> 8) & 255);
+};
+export const ctlImuConfig = (flags, angleDeg = 0) => {
+  const d = ((Math.round(angleDeg) % 360) + 360) % 360;
+  return Uint8Array.of(OP.IMU_CFG, flags & 0x0f, d & 255, (d >> 8) & 255);
 };
 
 export function decodeBeacon(input) {

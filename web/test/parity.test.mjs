@@ -38,7 +38,7 @@ test('protocol constants match firmware/src/config.h and eyes.h', () => {
     ['RESET', 'OP_RESET'], ['REROLL', 'OP_REROLL'], ['CLEAR_COVER', 'OP_CLEAR_COVER'],
     ['PAIR_AUTH', 'OP_PAIR_AUTH'], ['PAIR_CODE', 'OP_PAIR_CODE'],
     ['PAIR_RESET', 'OP_PAIR_RESET'], ['FIRST_SETUP_DONE', 'OP_FIRST_SETUP_DONE'],
-    ['BEACON_FLAGS', 'OP_BEACON_FLAGS'], ['ROTATION', 'OP_ROTATION'],
+    ['BEACON_FLAGS', 'OP_BEACON_FLAGS'], ['ROTATION', 'OP_ROTATION'], ['IMU_CFG', 'OP_IMU_CFG'],
   ];
   for (const [jsKey, fwName] of opPairs) assert.equal(OP[jsKey], fwConst(configH, fwName));
 

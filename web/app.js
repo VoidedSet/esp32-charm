@@ -1982,6 +1982,98 @@ function initDevStudio() {
     if (e.key === 'Enter') { e.preventDefault(); setCustomAngle($('numRotDeg').value); }
   });
 
+  // IMU / Gyro axis & angle calibration (mounted: X=Left-15deg, Y=Down-15deg, Z=Out)
+  const loadImuCfg = () => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('charm.imuCfg.v1') || 'null');
+      if (saved && typeof saved === 'object') return saved;
+    } catch {}
+    return { swapXY: false, invX: false, invY: false, invZ: false, angle: 0 };
+  };
+  let imuCfg = loadImuCfg();
+  const applyImuUi = () => {
+    if ($('chkImuSwap')) $('chkImuSwap').checked = Boolean(imuCfg.swapXY);
+    if ($('chkImuInvX')) $('chkImuInvX').checked = Boolean(imuCfg.invX);
+    if ($('chkImuInvY')) $('chkImuInvY').checked = Boolean(imuCfg.invY);
+    if ($('chkImuInvZ')) $('chkImuInvZ').checked = Boolean(imuCfg.invZ);
+    if ($('numImuAngle')) $('numImuAngle').value = String(imuCfg.angle || 0);
+  };
+  const pushImuCfg = () => {
+    imuCfg = {
+      swapXY: Boolean($('chkImuSwap')?.checked),
+      invX: Boolean($('chkImuInvX')?.checked),
+      invY: Boolean($('chkImuInvY')?.checked),
+      invZ: Boolean($('chkImuInvZ')?.checked),
+      angle: ((Math.round(Number($('numImuAngle')?.value) || 0) % 360) + 360) % 360,
+    };
+    try { localStorage.setItem('charm.imuCfg.v1', JSON.stringify(imuCfg)); } catch {}
+    const flags = (imuCfg.swapXY ? 1 : 0) | (imuCfg.invX ? 2 : 0) | (imuCfg.invY ? 4 : 0) | (imuCfg.invZ ? 8 : 0);
+    if ($('imuCfgStatus')) {
+      $('imuCfgStatus').textContent = `swapXY=${imuCfg.swapXY ? 1 : 0} inv=${imuCfg.invX ? 'X' : ''}${imuCfg.invY ? 'Y' : ''}${imuCfg.invZ ? 'Z' : '-'} · ${imuCfg.angle}°`;
+    }
+    if (ble.connected) {
+      ble.setImuConfig(flags, imuCfg.angle).catch((e) => log(e.message));
+    }
+  };
+  applyImuUi();
+  for (const id of ['chkImuSwap', 'chkImuInvX', 'chkImuInvY', 'chkImuInvZ']) {
+    $(id)?.addEventListener('change', pushImuCfg);
+  }
+  $('btnImuSync')?.addEventListener('click', pushImuCfg);
+  $('btnImuAngleSet')?.addEventListener('click', pushImuCfg);
+  $('numImuAngle')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); pushImuCfg(); }
+  });
+
+  // Starboy 5-region tap button layout
+  const TAP_ACTIONS = [
+    ['none', 'None'],
+    ['next', 'Next Track'],
+    ['prev', 'Prev Track'],
+    ['playpause', 'Play / Pause'],
+    ['map', 'Toggle Map'],
+    ['fx', 'Random Rare FX'],
+    ['wake', 'Wake / Poke'],
+  ];
+  const TAP_REGION_NAMES = ['Top Point', 'Right Arm', 'Bottom Legs', 'Left Arm', 'Front Center'];
+  const loadTapLayout = () => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('charm.tapLayout.v1') || 'null');
+      if (Array.isArray(saved) && saved.length === 5) return saved;
+    } catch {}
+    return ['playpause', 'next', 'map', 'prev', 'fx'];
+  };
+  let tapLayout = loadTapLayout();
+  for (let i = 0; i < 5; i++) {
+    const sel = $('tapMap' + i);
+    if (!sel) continue;
+    sel.innerHTML = TAP_ACTIONS.map(([v, lbl]) => `<option value="${v}">${lbl}</option>`).join('');
+    sel.value = tapLayout[i] || 'none';
+    sel.addEventListener('change', () => {
+      tapLayout[i] = sel.value;
+      try { localStorage.setItem('charm.tapLayout.v1', JSON.stringify(tapLayout)); } catch {}
+    });
+  }
+  ble.onTapRegion = (region, isDouble) => {
+    const r = region >= 0 && region < 5 ? region : 4;
+    const act = tapLayout[r] || 'none';
+    const label = `${TAP_REGION_NAMES[r]} (${isDouble ? 'double' : 'single'}) → ${act}`;
+    if ($('tapRegionStatus')) $('tapRegionStatus').textContent = label;
+    log('tap: ' + label);
+    if (act === 'next') spotify.control('next').catch((e) => log(e.message));
+    else if (act === 'prev') spotify.control('prev').catch((e) => log(e.message));
+    else if (act === 'playpause') {
+      const playing = Boolean(ble.lastPlayback?.playing);
+      spotify.control(playing ? 'pause' : 'play').catch((e) => log(e.message));
+    } else if (act === 'map') toggleMapMode();
+    else if (act === 'fx') {
+      const idx = Math.floor(Math.random() * 20);
+      if (ble.connected) ble.sendFx(idx).catch((e) => log(e.message));
+    } else if (act === 'wake') {
+      if (ble.connected) ble.wake().catch((e) => log(e.message));
+    }
+  };
+
   const exprGrid = $('exprGrid');
   exprGrid.innerHTML = '';
   const mkExprBtn = (label, id) => {

@@ -130,6 +130,12 @@ void BleLink::getPairCode(char outCode[7], uint8_t outToken[8]) {
 }
 uint8_t BleLink::getBeaconFlags() { portENTER_CRITICAL(&g_mux); uint8_t f = beaconFlags_; portEXIT_CRITICAL(&g_mux); return f; }
 uint16_t BleLink::getRotationDeg() { portENTER_CRITICAL(&g_mux); uint16_t r = rotDeg_; portEXIT_CRITICAL(&g_mux); return r; }
+void BleLink::getImuConfig(uint8_t& flags, uint16_t& angleDeg) {
+  portENTER_CRITICAL(&g_mux);
+  flags = imuFlags_;
+  angleDeg = imuAngle_;
+  portEXIT_CRITICAL(&g_mux);
+}
 
 void BleLink::publishConfig(const CharmConfig& c) {
   if (chCfg) chCfg->setValue((const uint8_t*)&c, sizeof(c));
@@ -340,6 +346,15 @@ void BleLink::onControlWrite(const uint8_t* d, size_t n) {
         portENTER_CRITICAL(&g_mux);
         rotDeg_ = (d[1] <= 3) ? (uint16_t)(d[1] * 90) : (uint16_t)(d[1] % 360);
         events_ |= EV_ROTATION;
+        portEXIT_CRITICAL(&g_mux);
+      }
+      break;
+    case OP_IMU_CFG:
+      if (n >= 4) {
+        portENTER_CRITICAL(&g_mux);
+        imuFlags_ = d[1] & 0x0F;
+        imuAngle_ = (uint16_t)((d[2] | (d[3] << 8)) % 360);
+        events_ |= EV_IMU_CFG;
         portEXIT_CRITICAL(&g_mux);
       }
       break;

@@ -16,7 +16,7 @@ enum : uint32_t {
   EV_CLEAR_COVER = 1 << 8, EV_RESET = 1 << 9, EV_FX = 1 << 10, EV_REROLL = 1 << 11,
   EV_PAIR_AUTH = 1 << 12, EV_PAIR_CODE = 1 << 13, EV_PAIR_RESET = 1 << 14,
   EV_FIRST_SETUP_DONE = 1 << 15, EV_BEACON_FLAGS = 1 << 16, EV_ROTATION = 1 << 17,
-  EV_MAP_MODE = 1 << 18, EV_MAP = 1 << 19,
+  EV_MAP_MODE = 1 << 18, EV_MAP = 1 << 19, EV_IMU_CFG = 1 << 20,
 };
 
 // BLE peripheral. Callbacks run in the NimBLE host task: they only copy bytes into
@@ -38,6 +38,7 @@ class BleLink {
   void getPairCode(char outCode[7], uint8_t outToken[8]);
   uint8_t getBeaconFlags();
   uint16_t getRotationDeg();
+  void getImuConfig(uint8_t& flags, uint16_t& angleDeg);
 
   // Verify the staged cover/ring, swap it with `active`; returns true on success.
   // swapWords: byte-swap each 16-bit word in the staged cover before activating.
@@ -80,6 +81,8 @@ class BleLink {
   char pairCode_[7] = {};
   uint8_t beaconFlags_ = 0;
   uint16_t rotDeg_ = 180;
+  uint8_t imuFlags_ = 0x00;
+  uint16_t imuAngle_ = 0;
   uint8_t charmId_[6] = {};
   // staging state
   volatile bool coverRx_ = false, ringRx_ = false; // between BEGIN and COMMIT

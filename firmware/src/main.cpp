@@ -2,6 +2,7 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include <esp_heap_caps.h>
+#include <esp_sleep.h>
 #include <esp_system.h>
 #define LGFX_USE_V1
 #include <LovyanGFX.hpp>
@@ -10,6 +11,7 @@
 #include "eyes.h"
 #include "vinyl.h"
 #include "ble_link.h"
+#include "imu.h"
 #include "vector_map.h"
 
 // ---------------- display ----------------
@@ -66,6 +68,7 @@ enum Phase : uint8_t { P_NONE, P_OUT, P_IN };
 static EyeEngine eyes;
 static VinylRenderer vinyl;
 static BleLink ble;
+static ImuSensor imu;
 static Preferences prefs;
 
 static CharmConfig cfg;
@@ -92,6 +95,10 @@ static char activePairCode[7] = "000000";
 static uint8_t pairAttempts = 3;
 static uint8_t beaconFlags = 0;
 static uint16_t displayAngle = 180; // 0..359 deg (0/90/180/270 use hardware rotation; others use pushRotateZoom)
+static bool imuDebug = false;
+static uint32_t lastImuLog = 0;
+static uint32_t lastActiveMs = 0;
+static constexpr uint32_t DEEP_SLEEP_IDLE_MS = 180000UL;
 static uint8_t trustedTokens[MAX_TRUSTED_TOKENS][8] = {};
 static uint8_t trustedCount = 0;
 static uint8_t trustedNext = 0;
@@ -155,6 +162,15 @@ static void clearPairingState() {
   refreshBeacon();
 }
 
+static void enterImuDeepSleep() {
+  Serial.println("[sleep] entering deep sleep (wake on D0/INT1 HIGH)");
+  Serial.flush();
+  tft.sleep();
+  pinMode(PIN_IMU_INT, INPUT_PULLDOWN);
+  esp_deep_sleep_enable_gpio_wakeup(1ULL << PIN_IMU_INT, ESP_GPIO_WAKEUP_GPIO_HIGH);
+  esp_deep_sleep_start();
+}
+
 static void generatePairCode() {
   uint32_t v = esp_random() % 1000000u;
   snprintf(activePairCode, sizeof(activePairCode), "%06u", (unsigned)v);
@@ -214,6 +230,12 @@ static void pollTestInputs(uint32_t now) {
       beaconFlags ^= BEACON_FLAG_LOST;
       refreshBeacon();
       Serial.printf("beacon lost -> %s\n", (beaconFlags & BEACON_FLAG_LOST) ? "ON" : "OFF");
+    } else if (ch == 'g' || ch == 'G') {
+      imuDebug = !imuDebug;
+      Serial.printf("imu debug -> %s (ready=%d addr=0x%02X who=0x%02X)\n",
+                    imuDebug ? "ON" : "OFF", imu.ready() ? 1 : 0, imu.addr(), imu.whoAmI());
+    } else if (ch == 'z' || ch == 'Z') {
+      enterImuDeepSleep();
     } else if (ch == 'o' || ch == 'O') {
       displayAngle = (uint16_t)((((displayAngle / 90) + 1) % 4) * 90);
       prefs.putUShort("ang", displayAngle);
@@ -229,10 +251,10 @@ static void pollTestInputs(uint32_t now) {
     } else if (ch == 'h' || ch == '?') {
       uint8_t id[6];
       ble.getCharmId(id);
-      Serial.printf("cmds: p=pair preview, w=wakeup, r=reset pair, b=toggle lost beacon, o=rotate 90, a<deg>=custom angle, h=help\n");
-      Serial.printf("state: setup=%d conn=%d auth=%d mode=%u angle=%u beacon=0x%02X id=%02X:%02X:%02X:%02X:%02X:%02X\n",
+      Serial.printf("cmds: p=pair preview, w=wakeup, r=reset pair, b=toggle lost beacon, g=imu debug, o=rotate 90, a<deg>=custom angle, h=help\n");
+      Serial.printf("state: setup=%d conn=%d auth=%d mode=%u angle=%u imu=%d beacon=0x%02X id=%02X:%02X:%02X:%02X:%02X:%02X\n",
                     setupDone ? 1 : 0, ble.connected() ? 1 : 0, ble.authed() ? 1 : 0,
-                    (unsigned)mode, (unsigned)displayAngle, (unsigned)beaconFlags,
+                    (unsigned)mode, (unsigned)displayAngle, imu.ready() ? 1 : 0, (unsigned)beaconFlags,
                     id[0], id[1], id[2], id[3], id[4], id[5]);
       logHeap("info");
     }
@@ -262,6 +284,7 @@ static void loadConfig() {
   }
   setupDone = prefs.getBool("setup", false);
   displayAngle = prefs.getUShort("ang", 180) % 360;
+  imu.setAxisConfig(prefs.getUChar("imuF", 0x00), prefs.getUShort("imuA", 0));
   trustedCount = prefs.getUChar("tokN", 0);
   if (trustedCount > MAX_TRUSTED_TOKENS) trustedCount = MAX_TRUSTED_TOKENS;
   trustedNext = prefs.getUChar("tokI", 0) % MAX_TRUSTED_TOKENS;
@@ -337,6 +360,13 @@ void setup() {
   logHeap("post-ble");
 
   pinMode(PIN_BOOT_BTN, INPUT_PULLUP);
+  lastActiveMs = millis();
+  if (imu.begin()) {
+    Serial.printf("[imu] LSM6DSO ready at 0x%02X (WHO_AM_I=0x%02X) on SDA=%d SCL=%d\n",
+                  imu.addr(), imu.whoAmI(), PIN_IMU_SDA, PIN_IMU_SCL);
+  } else {
+    Serial.printf("[imu] not found on SDA=%d SCL=%d\n", PIN_IMU_SDA, PIN_IMU_SCL);
+  }
   eyes.begin(&fb, cfg, millis(), eyeSeed);
   applyConfig();
   if (!setupDone) {
@@ -459,6 +489,15 @@ static void handleEvents(uint32_t now) {
     applyDisplayAngle();
     Serial.printf("display angle -> %u deg\n", (unsigned)displayAngle);
   }
+  if (ev & EV_IMU_CFG) {
+    uint8_t f = 0x01;
+    uint16_t ang = 0;
+    ble.getImuConfig(f, ang);
+    prefs.putUChar("imuF", f);
+    prefs.putUShort("imuA", ang);
+    imu.setAxisConfig(f, ang);
+    Serial.printf("imu cfg -> flags=0x%02X angle=%u\n", (unsigned)f, (unsigned)ang);
+  }
   if (ev & EV_CONFIG) {
     cfg = ble.getConfig();
     applyConfig();
@@ -546,6 +585,64 @@ void loop() {
     eyes.react(R_MUSIC_STOP);
   }
   pollTestInputs(t0);
+  imu.update(t0);
+  if (imu.ready()) {
+    static float prevTx = 0, prevTy = 0;
+    float tx = imu.tiltX(), ty = imu.tiltY();
+    if (fabsf(tx - prevTx) > 0.08f || fabsf(ty - prevTy) > 0.08f) {
+      lastActiveMs = t0;
+    }
+    eyes.setImuTilt(tx, ty);
+    eyes.addImuImpulse(imu.sloshImpulseX() * 0.45f, imu.sloshImpulseY() * 0.45f);
+    prevTx = tx; prevTy = ty;
+
+    static const char* const TAP_NAMES[5] = {"TOP", "RIGHT", "BOTTOM", "LEFT", "CENTER"};
+    static const uint8_t TAP_POSE[5] = {6, 11, 7, 12, 4}; // up, right, down, left, alert
+    if (imu.takeDoubleTap()) {
+      lastActiveMs = t0;
+      uint8_t reg = imu.tapRegion();
+      if (reg > TAP_CENTER) reg = TAP_CENTER;
+      if (eyes.sleeping() || eyes.dozing()) {
+        eyes.poke();
+        eyes.react(R_WAKE);
+      } else {
+        eyes.pose(20, 1400); // excited
+      }
+      if (ble.connected() && ble.authed()) ble.notify(ST_TAP_REGION, reg, 1);
+      Serial.printf("imu: double tap region=%s (%u)\n", TAP_NAMES[reg], (unsigned)reg);
+    } else if (imu.takeTap()) {
+      lastActiveMs = t0;
+      uint8_t reg = imu.tapRegion();
+      if (reg > TAP_CENTER) reg = TAP_CENTER;
+      eyes.poke();
+      eyes.pose(TAP_POSE[reg], 750);
+      if (reg == TAP_LEFT) eyes.addImuImpulse(95.0f, 0.0f);
+      else if (reg == TAP_RIGHT) eyes.addImuImpulse(-95.0f, 0.0f);
+      else if (reg == TAP_TOP) eyes.addImuImpulse(0.0f, 85.0f);
+      else if (reg == TAP_BOTTOM) eyes.addImuImpulse(0.0f, -85.0f);
+      if (ble.connected() && ble.authed()) ble.notify(ST_TAP_REGION, reg, 0);
+      Serial.printf("imu: single tap region=%s (%u)\n", TAP_NAMES[reg], (unsigned)reg);
+    }
+    if (imu.takeShake()) {
+      lastActiveMs = t0;
+      if (eyes.sleeping() || eyes.dozing()) {
+        eyes.poke();
+        eyes.react(R_WAKE);
+      } else {
+        eyes.triggerRare((uint8_t)(esp_random() % RARE_COUNT));
+      }
+      Serial.println("imu: shake");
+    }
+    if (imuDebug && (t0 - lastImuLog) >= 200) {
+      lastImuLog = t0;
+      Serial.printf("imu: GYRO=(%.1f, %.1f, %.1f) ACC=(%.2f, %.2f, %.2f) tilt=(%.2f, %.2f)\n",
+                    imu.gx(), imu.gy(), imu.gz(), imu.ax(), imu.ay(), imu.az(),
+                    imu.tiltX(), imu.tiltY());
+    }
+    if (!ble.connected() && (t0 - lastActiveMs) > DEEP_SLEEP_IDLE_MS) {
+      enterImuDeepSleep();
+    }
+  }
   saveConfigIfDue(t0);
   updateMode(t0, dt);
 
